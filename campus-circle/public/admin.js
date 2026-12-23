@@ -1,7 +1,6 @@
 (() => {
 const state = {
   key: sessionStorage.getItem('campus_admin_key') || '',
-  csrf: '',
   rules: [],
   editing: null
 };
@@ -61,12 +60,10 @@ function riskBadge(level) {
 }
 
 async function api(path, options = {}) {
-  const headers = { ...(state.key ? { 'X-Admin-Key': state.key } : {}), ...(options.headers || {}) };
+  const headers = { 'X-Admin-Key': state.key, ...(options.headers || {}) };
   if (options.body) headers['Content-Type'] = 'application/json';
-  const method = String(options.method || 'GET').toUpperCase();
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && state.csrf) headers['X-CSRF-Token'] = state.csrf;
 
-  const response = await fetch(path, { ...options, headers, credentials: 'same-origin' });
+  const response = await fetch(path, { ...options, headers });
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) {
     showGate();
@@ -298,7 +295,6 @@ async function loadRules() {
 gateForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   state.key = gateKey.value.trim();
-  state.csrf = '';
   try {
     await loadRules();
     sessionStorage.setItem('campus_admin_key', state.key);
@@ -312,23 +308,8 @@ gateForm.addEventListener('submit', async (event) => {
   }
 });
 
-async function connectPortalSession() {
-  try {
-    const response = await fetch('/api/portal/auth/session', { credentials: 'same-origin' });
-    if (!response.ok) return false;
-    const payload = await response.json();
-    const session = payload.data || {};
-    if (!['moderator', 'leader'].includes(session.user?.role) || session.user.status !== 'active' || session.user.mustChangePassword) return false;
-    state.csrf = session.csrfToken || '';
-    return Boolean(state.csrf);
-  } catch {
-    return false;
-  }
-}
-
 async function init() {
-  if (!state.key) await connectPortalSession();
-  if (!state.key && !state.csrf) {
+  if (!state.key) {
     showGate();
     return;
   }
@@ -344,7 +325,7 @@ async function init() {
 window.CampusViews = window.CampusViews || {};
 window.CampusViews.admin = {
   refresh() {
-    if (!state.key && !state.csrf) return;
+    if (!state.key) return;
     Promise.all([loadOverview(), loadQueue()]).catch(() => {});
   }
 };

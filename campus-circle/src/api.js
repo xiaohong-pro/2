@@ -1,12 +1,8 @@
 import { db, ZONES } from './db.js';
-import { PartnerAuthAdapter } from './modules/portal/adapters/partner-auth.js';
-import { PartnerCacheAdapter } from './modules/portal/adapters/partner-cache.js';
-import { verifyOrigin } from './modules/portal/controllers/http.js';
-import { verifyCsrf } from './modules/portal/services/sessions.js';
 import { signToken, verifyToken } from './auth.js';
 import { engineStatus, moderateText, hotnessBatch, reloadEngine, analyzeEmotion } from './engine.js';
 import { analyzeSemantics, aiStatus, kbHealth, searchKnowledge, askKnowledge } from './ai.js';
-import { getRankings, topicPosts, normalizeWindow } from './rankings.js';
+import { getRankings, topicPosts, invalidateRankings, normalizeWindow } from './rankings.js';
 import { buildTwinOverview, getTwinZone, normalizeTwinWindow } from './twin.js';
 import { handleOpinionApi, recordEvent } from './opinion.js';
 import {
@@ -61,36 +57,15 @@ async function readJson(req) {
 function currentUser(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const payload = token ? verifyToken(token) : null;
-  if (!payload) return null;
-  const user = db.prepare('SELECT status FROM users WHERE id = ?').get(payload.uid);
-  return user?.status === 'active' ? payload : null;
+  return token ? verifyToken(token) : null;
 }
 
 function requireAdmin(req, res) {
-  if ((req.headers['x-admin-key'] || '') === ADMIN_KEY) return true;
-  const principal = PartnerAuthAdapter.principal(req);
-  if (principal.kind === 'manager') {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      try {
-        verifyOrigin(req);
-      } catch (error) {
-        send(res, error.status || 403, { error: error.message || 'Origin 校验失败' });
-        return false;
-      }
-      if (!verifyCsrf(req, principal)) {
-        send(res, 403, { error: 'CSRF 令牌校验失败' });
-        return false;
-      }
-    }
-    return true;
-  }
-  if (principal.kind === 'forbidden') {
-    send(res, 403, { error: '当前角色无管理权限' });
+  if ((req.headers['x-admin-key'] || '') !== ADMIN_KEY) {
+    send(res, 401, { error: '管理密钥无效' });
     return false;
   }
-  send(res, 401, { error: '管理密钥无效或登录已失效' });
-  return false;
+  return true;
 }
 
 const postWindow = new Map();
@@ -218,7 +193,7 @@ function findDuplicate(simhash) {
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const rows = db
     .prepare(
-      "SELECT id, simhash FROM posts WHERE simhash <> '' AND created_at >= ? AND status NOT IN ('rejected', 'deleted') ORDER BY id DESC LIMIT 500"
+      "SELECT id, simhash FROM posts WHERE simhash <> '' AND created_at >= ? AND status <> 'rejected' ORDER BY id DESC LIMIT 500"
     )
     .all(since);
   const hit = rows.find((row) => hamming(row.simhash, simhash) <= 3);
@@ -362,9 +337,8 @@ async function handleAdmin(req, res, url, method, path) {
     if (row.status !== 'pending') return send(res, 409, { error: '该动态已处理' });
 
     const status = decision === 'approve' ? 'published' : 'rejected';
-    db.prepare('UPDATE posts SET status = ?, reviewed_by = ?, updated_at = ? WHERE id = ?')
-      .run(status, 'admin', new Date().toISOString(), id);
-    if (decision === 'approve') PartnerCacheAdapter.invalidateRankings();
+    db.prepare('UPDATE posts SET status = ?, reviewed_by = ? WHERE id = ?').run(status, 'admin', id);
+    if (decision === 'approve') invalidateRankings();
     return send(res, 200, { id, status });
   }
 
@@ -383,7 +357,7 @@ async function handleAdmin(req, res, url, method, path) {
       db.exec('BEGIN');
       try {
         db.prepare("UPDATE comments SET status = 'published' WHERE id = ?").run(id);
-        db.prepare('UPDATE posts SET comment_count = comment_count + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), row.post_id);
+        db.prepare('UPDATE posts SET comment_count = comment_count + 1 WHERE id = ?').run(row.post_id);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');
@@ -392,7 +366,6 @@ async function handleAdmin(req, res, url, method, path) {
     } else {
       db.prepare("UPDATE comments SET status = 'rejected' WHERE id = ?").run(id);
     }
-    if (decision === 'approve') PartnerCacheAdapter.invalidateRankings();
     return send(res, 200, { id, status: decision === 'approve' ? 'published' : 'rejected' });
   }
 
@@ -434,9 +407,6 @@ export async function handleApi(req, res, url) {
     if (name.length < 2 || name.length > 12) return send(res, 400, { error: '昵称长度需在 2–12 个字符之间' });
 
     let user = db.prepare('SELECT * FROM users WHERE student_no = ?').get(studentNo);
-    if (user && user.status !== 'active') {
-      return send(res, 403, { error: '账号已注销或处于注销冷静期' });
-    }
     if (user) {
       if (user.name !== name) {
         db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id);
@@ -633,7 +603,7 @@ export async function handleApi(req, res, url) {
       });
     }
 
-    PartnerCacheAdapter.invalidateRankings();
+    invalidateRankings();
     return send(res, 201, { post: postOut(row, viewer.uid), moderation: summary });
   }
 
@@ -681,7 +651,7 @@ export async function handleApi(req, res, url) {
     const { share_count: shareCount } = db
       .prepare('SELECT share_count FROM posts WHERE id = ?')
       .get(postId);
-// 舆情分析：转发行为入队（同一用户 24 小时内在分析模块计一次）
+    // 舆情分析：转发行为入队（同一用户 24 小时内在分析模块计一次）
     try {
       const viewer = currentUser(req);
       const actor = viewer ? `u${viewer.uid}` : `ip${req.socket.remoteAddress || 'local'}`;
@@ -695,7 +665,6 @@ export async function handleApi(req, res, url) {
     } catch {
       // 埋点失败不影响分享计数
     }
-    PartnerCacheAdapter.invalidateRankings();
     return send(res, 200, { shareCount });
   }
 
@@ -736,7 +705,6 @@ export async function handleApi(req, res, url) {
     const { like_count: likeCount } = db
       .prepare('SELECT like_count FROM posts WHERE id = ?')
       .get(postId);
-    PartnerCacheAdapter.invalidateRankings();
     return send(res, 200, { liked: !existing, likeCount });
   }
 
@@ -747,7 +715,6 @@ export async function handleApi(req, res, url) {
     if (!post) return send(res, 404, { error: '动态不存在' });
 
     if (method === 'GET') {
-      if (post.status !== 'published') return send(res, 404, { error: '动态不存在或未公开' });
       const viewer = currentUser(req);
       const rows = db
         .prepare(
@@ -834,7 +801,6 @@ export async function handleApi(req, res, url) {
         message: '评论已提交人工复核，通过后展示'
       });
     }
-    PartnerCacheAdapter.invalidateRankings();
     return send(res, 201, { comment: commentOut(row, viewer.uid), moderation: summary });
   }
 

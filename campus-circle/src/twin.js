@@ -130,7 +130,7 @@ function loadLiveDataset() {
     .prepare(
       `SELECT id, content, zone, like_count, comment_count, share_count, emotion, ai_topic, created_at
        FROM posts
-       WHERE status = 'published'
+       WHERE status != 'rejected'
        ORDER BY created_at DESC
        LIMIT ?`
     )
