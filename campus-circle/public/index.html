@@ -282,15 +282,22 @@
       <section class="pagehead">
         <p class="pagehead__kicker">模块 4 · 热榜与话题聚合</p>
         <h1>此刻校园最热的话题</h1>
-        <p class="pagehead__sub">C++ 引擎从时间窗口内的动态中抽取高频话题词，结合点赞、评论与时间衰减计算话题热度；榜单每 60 秒自动刷新，点击话题可下钻查看相关动态。</p>
+        <p class="pagehead__sub">与舆情分析、数字孪生共用同一份窗口统计：只统计已发布动态，按窗口内加权互动计算区块热度并归一化到 0–100。支持 30 分钟 / 24 小时 / 7 天窗口，话题可下钻，也可一键联动到舆情分析与孪生沙盘。</p>
       </section>
 
       <div class="rankbar">
         <div class="tabs" id="rankWindowTabs" role="tablist" aria-label="榜单时间窗口">
+          <button class="tab" type="button" data-window="30m" role="tab" aria-selected="false">30 分钟</button>
           <button class="tab is-active" type="button" data-window="24h" role="tab" aria-selected="true">24 小时</button>
           <button class="tab" type="button" data-window="7d" role="tab" aria-selected="false">近 7 天</button>
         </div>
         <span class="feed__meta" id="rankMeta"></span>
+      </div>
+
+      <div class="synclinks" aria-label="跨模块联动">
+        <span class="synclinks__hint">同一数据源 · 同窗口口径</span>
+        <a class="btn btn--ghost btn--sm" id="rankToAnalytics" href="#analytics?window=24h">在舆情分析查看</a>
+        <a class="btn btn--ghost btn--sm" id="rankToTwin" href="#twin?window=24h">在孪生沙盘查看</a>
       </div>
 
       <section class="statrow" id="rankStats"></section>
@@ -326,6 +333,7 @@
           <h2 id="topicTitle">话题</h2>
           <button class="linkbtn" id="topicClose" type="button">收起</button>
         </div>
+        <div class="synclinks synclinks--topic" id="topicLinks" hidden></div>
         <div class="topicpanel__body" id="topicPosts"></div>
       </section>
 
@@ -425,6 +433,12 @@
           </div>
         </div>
       </section>
+
+      <div class="synclinks" aria-label="跨模块联动">
+        <span class="synclinks__hint">同一数据源 · 同窗口口径</span>
+        <a class="btn btn--ghost btn--sm" id="twinToRankings" href="#rankings?window=24h">在热榜查看</a>
+        <a class="btn btn--ghost btn--sm" id="twinToAnalytics" href="#analytics?window=24h">在舆情分析查看</a>
+      </div>
 
       <section class="statrow" id="twinStats"></section>
 

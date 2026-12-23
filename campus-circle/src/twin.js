@@ -7,9 +7,20 @@ import { engineStatus } from './engine.js';
 import { aiStatus } from './ai.js';
 import { TWIN_ZONES, TWIN_ZONE_COUNT, findTwinZone } from './twin-zones.js';
 import {
+  INSIGHT_WINDOWS,
+  computeInsightCore,
+  insightBaseWeight,
+  insightEmotionOf,
+  insightHeatAnchor,
+  insightNum,
+  insightRingDelta,
+  insightRound,
+  insightWindowRange,
+  loadInsightRows
+} from './insight-core.js';
+import {
   BEHAVIOR_WEIGHT,
   NEGATIVE_RATIO_THRESHOLD,
-  computeHeat,
   rawWeight,
   decay,
   buildPoints,
@@ -20,30 +31,29 @@ import {
   PROJECTION_LEVEL_TEXT,
   PROJECTION_MODEL_VERSION
 } from './twin-domain.js';
-import { buildSeedDataset } from './twin-seed.js';
 
 export { TWIN_ZONES, TWIN_ZONE_COUNT };
 
 const WINDOWS = {
   '30m': {
-    ms: 30 * 60 * 1000,
-    buckets: 6,
+    ms: INSIGHT_WINDOWS['30m'].ms,
+    buckets: INSIGHT_WINDOWS['30m'].buckets,
     label: '30 分钟',
     bucketMinutes: 5,
     horizons: [30, 60],
     horizonLabels: ['未来 30 分钟', '未来 60 分钟']
   },
   '24h': {
-    ms: 24 * 3600 * 1000,
-    buckets: 24,
+    ms: INSIGHT_WINDOWS['24h'].ms,
+    buckets: INSIGHT_WINDOWS['24h'].buckets,
     label: '24 小时',
     bucketMinutes: 60,
     horizons: [30, 60],
     horizonLabels: ['未来 30 分钟', '未来 60 分钟']
   },
   '7d': {
-    ms: 7 * 24 * 3600 * 1000,
-    buckets: 7,
+    ms: INSIGHT_WINDOWS['7d'].ms,
+    buckets: INSIGHT_WINDOWS['7d'].buckets,
     label: '7 天',
     bucketMinutes: 1440,
     horizons: [1440, 2880],
@@ -52,9 +62,8 @@ const WINDOWS = {
 };
 
 export const TWIN_WINDOWS = Object.keys(WINDOWS);
-export const normalizeTwinWindow = (value) => (value in WINDOWS ? value : '24h');
+export const normalizeTwinWindow = (value) => (String(value || '') in WINDOWS ? String(value) : '24h');
 
-const SEED_TTL_MS = 60 * 1000;
 const GROWTH_WINDOW_MS = 30 * 60 * 1000;
 const MAX_EVENT_POSTS = 500;
 const DETAIL_POST_LIMIT = 12;
@@ -84,19 +93,6 @@ function labelFor(stamp, windowKey) {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function bucketBounds(windowKey, now) {
-  const cfg = WINDOWS[windowKey];
-  const size = cfg.ms / cfg.buckets;
-  const start = now - cfg.ms;
-  const bounds = [];
-  for (let index = 0; index < cfg.buckets; index += 1) {
-    const begin = start + index * size;
-    const end = index === cfg.buckets - 1 ? now : begin + size;
-    bounds.push({ start: begin, end });
-  }
-  return bounds;
-}
-
 function bucketIndexFor(stamp, rangeStart, size, count) {
   return Math.min(count - 1, Math.max(0, Math.floor((stamp - rangeStart) / size)));
 }
@@ -108,34 +104,15 @@ function growthRateOf(events, now) {
   return Number((current / previous).toFixed(2));
 }
 
-/* ---------- 数据源：楼栋级演示样本 + 全局实时动态 ---------- */
-
-let seedCache = { at: 0, dataset: null };
-
-function getSeedDataset(now) {
-  if (!seedCache.dataset || now < seedCache.at || now - seedCache.at > SEED_TTL_MS) {
-    seedCache = { at: now, dataset: buildSeedDataset(now) };
-  }
-  return seedCache.dataset;
-}
+/* ---------- 数据源：仅使用统一窗口内的已发布实时动态（不再叠加合成样本） ---------- */
 
 function timestampOf(value) {
   const ms = new Date(value).getTime();
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** 读取全局实时动态，按代表楼栋映射到楼栋级区块，并把发布/评论/点赞/转发拆成行为事件 */
-function loadLiveDataset() {
-  const rows = db
-    .prepare(
-      `SELECT id, content, zone, like_count, comment_count, share_count, emotion, ai_topic, created_at
-       FROM posts
-       WHERE status != 'rejected'
-       ORDER BY created_at DESC
-       LIMIT ?`
-    )
-    .all(MAX_EVENT_POSTS);
-
+/** 把窗口内实时动态按代表楼栋映射到 51 栋，并把发布/评论/点赞/转发拆成行为事件 */
+function buildDataset(rows) {
   const likeRows = db.prepare('SELECT post_id, created_at FROM likes').all();
   const commentRows = db.prepare("SELECT post_id, created_at FROM comments WHERE status = 'published'").all();
   const likeTimes = new Map();
@@ -163,9 +140,9 @@ function loadLiveDataset() {
     const createdAt = timestampOf(row.created_at);
     if (createdAt == null) continue;
     const sentiment = row.emotion === 'positive' ? 'pos' : row.emotion === 'negative' ? 'neg' : 'neu';
-    const likeCount = Number(row.like_count || 0);
-    const commentCount = Number(row.comment_count || 0);
-    const shareCount = Number(row.share_count || 0);
+    const likeCount = insightNum(row.like_count);
+    const commentCount = insightNum(row.comment_count);
+    const shareCount = insightNum(row.share_count);
     posts.push({
       id: row.id,
       zoneId: zone.id,
@@ -176,6 +153,7 @@ function loadLiveDataset() {
       likeCount,
       commentCount,
       shareCount,
+      weight: insightRound(insightBaseWeight(row), 1),
       source: 'live'
     });
 
@@ -194,14 +172,6 @@ function loadLiveDataset() {
     }
     if (shareCount > 0) events.push({ postId: row.id, zoneId: zone.id, type: 'repost', at: createdAt, count: shareCount });
   }
-  return { posts, events };
-}
-
-function buildDataset(now) {
-  const seed = getSeedDataset(now);
-  const live = loadLiveDataset();
-  const posts = seed.posts.concat(live.posts);
-  const events = seed.events.concat(live.events);
 
   const postsByZone = new Map();
   const eventsByZone = new Map();
@@ -222,7 +192,7 @@ function buildDataset(now) {
   }
   for (const list of eventsByZone.values()) list.sort((a, b) => a.at - b.at);
 
-  return { posts, events, postsByZone, eventsByZone, eventsByPost, livePosts: live.posts.length };
+  return { posts, events, postsByZone, eventsByZone, eventsByPost, livePosts: posts.length };
 }
 
 function postWeightOf(eventsByPost, postId, rangeStart, now) {
@@ -314,12 +284,25 @@ function projectionHistoryFor(zoneId, limit = 5) {
 
 function buildOverviewInternal(windowKey) {
   const cfg = WINDOWS[windowKey];
-  const now = Date.now();
+  const now = insightHeatAnchor(Date.now());
   const windowMs = cfg.ms;
-  const rangeStart = now - windowMs;
+  const range = insightWindowRange(windowKey, now);
+  const rangeStart = range.start;
   const size = cfg.ms / cfg.buckets;
-  const bounds = bucketBounds(windowKey, now);
-  const dataset = buildDataset(now);
+  const bounds = Array.from({ length: cfg.buckets }, (_, index) => {
+    const begin = rangeStart + index * size;
+    const end = index === cfg.buckets - 1 ? range.end : begin + size;
+    return { start: begin, end };
+  });
+
+  // 唯一数据源：与热榜/舆情相同的窗口内已发布动态（不再使用 twin-seed 合成样本）
+  const rows = loadInsightRows(rangeStart, range.end);
+  const prevRows = loadInsightRows(range.prevStart, range.prevEnd);
+  const core = computeInsightCore(rows, prevRows, windowKey, now, range);
+  const zoneStatByTwin = new Map(core.zones.map((zone) => [zone.twinZoneId, zone]));
+  const maxZoneWeighted = Math.max(1, ...core.zones.map((zone) => zone.weighted));
+  const previousBaseTotal = prevRows.reduce((sum, row) => sum + insightBaseWeight(row), 0);
+  const dataset = buildDataset(rows);
 
   const timeline = bounds.map((bound, index) => ({
     index,
@@ -350,11 +333,9 @@ function buildOverviewInternal(windowKey) {
   for (const zone of TWIN_ZONES) {
     const events = dataset.eventsByZone.get(zone.id) || [];
     const postsAll = dataset.postsByZone.get(zone.id) || [];
-    const { heat } = computeHeat(events, windowMs, now);
-    const previousWeight = rawWeight(events, rangeStart - windowMs, rangeStart);
-    const currentRawWeight = rawWeight(events, rangeStart, now);
-    totalCurrentWeight += currentRawWeight;
-    totalPreviousWeight += previousWeight;
+    const stat = zoneStatByTwin.get(zone.id);
+    const previousWeight = 0;
+    const currentRawWeight = 0;
 
     const postsInWindow = [];
     const sentiment = { positive: 0, neutral: 0, negative: 0 };
@@ -362,19 +343,21 @@ function buildOverviewInternal(windowKey) {
     let comments = 0;
     let shares = 0;
     let topItem = null;
+    let localWeight = 0;
 
     for (const post of postsAll) {
-      if (post.createdAt < rangeStart || post.createdAt > now) continue;
+      if (post.createdAt < rangeStart || post.createdAt > range.end) continue;
       postsInWindow.push(post);
       likes += post.likeCount || 0;
       comments += post.commentCount || 0;
       shares += post.shareCount || 0;
+      localWeight += post.weight || 0;
       if (post.source === 'live') livePostsInWindow += 1;
       if (post.sentiment === 'pos') sentiment.positive += 1;
       else if (post.sentiment === 'neg') sentiment.negative += 1;
       else sentiment.neutral += 1;
 
-      const weight = postWeightOf(dataset.eventsByPost, post.id, rangeStart, now);
+      const weight = post.weight || 0;
       if (!topItem || weight > topItem.weight || (weight === topItem.weight && post.createdAt > topItem.post.createdAt)) {
         topItem = { post, weight };
       }
@@ -384,20 +367,20 @@ function buildOverviewInternal(windowKey) {
       if (post.sentiment === 'neg') bucket.negative += 1;
       const zoneBucket = bucket.zones[zone.id];
       zoneBucket.posts += 1;
+      zoneBucket.weight += weight;
       if (post.sentiment === 'pos') zoneBucket.pos += 1;
       else if (post.sentiment === 'neg') zoneBucket.neg += 1;
       else zoneBucket.neu += 1;
     }
 
-    for (const event of events) {
-      if (event.at < rangeStart || event.at > now) continue;
-      const bucket = timeline[bucketIndexFor(event.at, rangeStart, size, cfg.buckets)];
-      bucket.zones[zone.id].weight += (BEHAVIOR_WEIGHT[event.type] ?? 0) * (event.count ?? 1);
-    }
+    // 代表楼栋热度直接取统一五区块热度，保证与热榜、舆情分析逐位一致
+    const heat = stat ? stat.heat : postsInWindow.length > 0
+      ? Math.min(100, Math.round((localWeight / maxZoneWeighted) * 100))
+      : 0;
 
     const posts = postsInWindow.length;
     const negativeRatio = posts ? sentiment.negative / posts : 0;
-    const hotTopic = hotspotTopic(postsInWindow, rangeStart, now + 1);
+    const hotTopic = hotspotTopic(postsInWindow, rangeStart, range.end + 1);
     const points = buildPoints(zone.id, {
       pos: sentiment.positive,
       neu: sentiment.neutral,
@@ -426,7 +409,7 @@ function buildOverviewInternal(windowKey) {
       heat,
       band: heatBand(heat),
       rank: 0,
-      delta: deltaPct(currentRawWeight, previousWeight),
+      delta: stat ? stat.delta : 0,
       growthRate: growthRateOf(events, now),
       activeBuckets: 0,
       avgHeat: 0,
@@ -503,8 +486,13 @@ function buildOverviewInternal(windowKey) {
     zone.avgHeat = Math.round(trend.reduce((sum, item) => sum + item.heat, 0) / Math.max(1, trend.length));
   }
 
-  // 排名：热度降序，同热度按讨论量降序
-  const ranked = zoneDrafts.slice().sort((a, b) => b.heat - a.heat || b.posts - a.posts);
+  // 排名：与统一五区块排序一致（热度降序 → 加权互动降序 → 讨论量降序）
+  const ranked = zoneDrafts.slice().sort(
+    (a, b) =>
+      b.heat - a.heat ||
+      (zoneStatByTwin.get(b.id)?.weighted ?? 0) - (zoneStatByTwin.get(a.id)?.weighted ?? 0) ||
+      b.posts - a.posts
+  );
   ranked.forEach((zone, index) => {
     zone.rank = index + 1;
   });
@@ -548,12 +536,11 @@ function buildOverviewInternal(windowKey) {
 
   const weightedPosts = [];
   for (const zone of TWIN_ZONES) {
-    const events = dataset.eventsByZone.get(zone.id) || [];
     for (const post of dataset.postsByZone.get(zone.id) || []) {
-      if (post.createdAt < rangeStart || post.createdAt > now) continue;
+      if (post.createdAt < rangeStart || post.createdAt > range.end) continue;
       weightedPosts.push({
         post,
-        weight: postWeightOf(dataset.eventsByPost, post.id, rangeStart, now),
+        weight: post.weight || 0,
         zoneName: zone.name
       });
     }
@@ -600,7 +587,7 @@ function buildOverviewInternal(windowKey) {
       alerts: alerts.length,
       hotZones,
       avgHeat,
-      delta: deltaPct(totalCurrentWeight, totalPreviousWeight),
+      delta: insightRingDelta(core.totals.baseWeighted, previousBaseTotal),
       peak:
         totalPosts > 0 && peakMark
           ? { label: peakMark.label, heat: peakMark.heat, zoneName: peakMark.zoneName }
@@ -615,7 +602,7 @@ function buildOverviewInternal(windowKey) {
     ai: aiStatus()
   };
 
-  return { overview, dataset, now, rangeStart, cfg };
+  return { overview, dataset, rows, core, range, now, rangeStart, cfg };
 }
 
 export function buildTwinOverview(windowKey) {
@@ -655,16 +642,16 @@ export function getTwinZone(idOrName, windowKey) {
   if (!zoneConfig) return null;
 
   const key = normalizeTwinWindow(windowKey);
-  const { overview, dataset, now, rangeStart, cfg } = buildOverviewInternal(key);
+  const { overview, dataset, now, rangeStart, range, cfg } = buildOverviewInternal(key);
   const zone = overview.zones.find((item) => item.id === zoneConfig.id);
   if (!zone) return null;
   const nowIso = toIso(now);
 
   const zonePosts = (dataset.postsByZone.get(zoneConfig.id) || [])
-    .filter((post) => post.createdAt >= rangeStart && post.createdAt <= now)
+    .filter((post) => post.createdAt >= rangeStart && post.createdAt <= range.end)
     .map((post) => ({
       post,
-      weight: postWeightOf(dataset.eventsByPost, post.id, rangeStart, now)
+      weight: post.weight || 0
     }))
     .sort((a, b) => b.weight - a.weight || b.post.createdAt - a.post.createdAt);
 

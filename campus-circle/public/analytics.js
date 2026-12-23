@@ -800,6 +800,11 @@ function renderHotspots(hotspots) {
       link.href = item.twinHref || twinHref({ zone: item.twinZoneId || target.id, topic: item.word, window: state.window });
       link.title = `打开数字孪生沙盘，定位到「${item.twinZoneName || target.name}」并聚焦热点「${item.word}」`;
       detail.appendChild(link);
+
+      const rankLink = el('a', 'op-linkbtn', `在热榜查看 #${item.word} 与同源区块热度 →`);
+      rankLink.href = item.rankingsHref || `#rankings?topic=${encodeURIComponent(item.word)}&window=${state.window}`;
+      rankLink.title = '打开热榜，沿用当前窗口与话题';
+      detail.appendChild(rankLink);
       li.appendChild(detail);
     }
     els.hotList.appendChild(li);
@@ -832,6 +837,10 @@ function renderHotTwin(overview) {
   go.href = twinHref({ window: state.window });
   go.title = '打开数字孪生沙盘并沿用当前统计窗口';
   actions.appendChild(go);
+  const goRank = el('a', 'btn btn--ghost btn--sm', '在热榜查看同源榜单 →');
+  goRank.href = `#rankings?window=${state.window}`;
+  goRank.title = '打开热榜并沿用当前统计窗口';
+  actions.appendChild(goRank);
   actions.appendChild(el('span', 'op-hottwin__hint', `同源校验：共 ${hotspotsCount()} 条热点事件，覆盖 ${new Set((state.data.hotspots.items || []).map((item) => item.zone)).size} 个区块`));
   els.hotTwin.appendChild(actions);
 }
@@ -928,6 +937,32 @@ function setZoneFilter(zone) {
   loadData();
 }
 
+async function applyQuery(query) {
+  while (state.loading) await new Promise((resolve) => setTimeout(resolve, 30));
+  const queryWindow = query?.get('window');
+  if (queryWindow && WINDOW_LABEL[queryWindow]) state.window = queryWindow;
+  const queryZone = query?.get('zone');
+  if (queryZone && (queryZone === 'all' || ZONE_NAME[queryZone])) state.zone = queryZone;
+  const topic = query?.get('topic');
+  if (topic) state.panel = 'hotspots';
+  state.activeZone = null;
+  state.zoneDetail = null;
+  state.expandedAttention = null;
+  state.expandedHot = null;
+  paintWindowTabs();
+  paintSubnav();
+  await loadData();
+  if (topic && state.data.hotspots) {
+    const hit = (state.data.hotspots.items || []).find(
+      (item) => item.word === topic || (item.mergedWords || []).includes(topic)
+    );
+    if (hit) {
+      state.expandedHot = hit.eventId;
+      renderHotspots(state.data.hotspots);
+    }
+  }
+}
+
 /* ------------------------------ CSV 导出 ------------------------------ */
 
 async function exportCsv() {
@@ -984,7 +1019,7 @@ els.windowTabs.addEventListener('click', (event) => {
 els.exportBtn.addEventListener('click', exportCsv);
 
 window.CampusViews = window.CampusViews || {};
-window.CampusViews.analytics = { refresh: loadData };
+window.CampusViews.analytics = { refresh: loadData, applyQuery };
 
 paintSubnav();
 paintWindowTabs();

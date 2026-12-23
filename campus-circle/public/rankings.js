@@ -1,6 +1,7 @@
 (() => {
 const EMOTION_LABEL = { positive: '正面', neutral: '中性', negative: '负面' };
-const WINDOW_LABEL = { '24h': '近 24 小时', '7d': '近 7 天' };
+const WINDOW_LABEL = { '30m': '近 30 分钟', '24h': '近 24 小时', '7d': '近 7 天' };
+const VALID_WINDOWS = ['30m', '24h', '7d'];
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -13,10 +14,13 @@ const zoneTable = $('#rankZoneTable');
 const postList = $('#rankPostList');
 const topicPanel = $('#topicPanel');
 const topicTitle = $('#topicTitle');
+const topicLinks = $('#topicLinks');
 const topicPosts = $('#topicPosts');
 const topicClose = $('#topicClose');
 const engineTag = $('#engineTag');
 const rankFoot = $('#rankFoot');
+const rankToAnalytics = $('#rankToAnalytics');
+const rankToTwin = $('#rankToTwin');
 const toastEl = $('#toast');
 
 const state = {
@@ -50,11 +54,25 @@ async function api(path) {
 
 const clip = (text, size) => (text.length > size ? `${text.slice(0, size)}…` : text);
 
+function syncTabs() {
+  Array.from(windowTabs.children).forEach((tab) => {
+    const active = tab.dataset.window === state.window;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+}
+
+function syncTopLinks() {
+  if (rankToAnalytics) rankToAnalytics.href = `#analytics?window=${state.window}`;
+  if (rankToTwin) rankToTwin.href = `#twin?window=${state.window}`;
+}
+
 function renderStats(data) {
+  const interactions = data.totals.interactions ?? data.totals.likes + data.totals.comments;
   const cards = [
     ['话题数', data.totals.topics, `${WINDOW_LABEL[data.window]}聚合`],
-    ['覆盖动态', data.totals.posts, '窗口内已发布'],
-    ['互动总量', data.totals.likes + data.totals.comments, `赞 ${data.totals.likes} · 评 ${data.totals.comments}`],
+    ['覆盖动态', data.totals.posts, '窗口内已发布 · 与舆情/孪生同源'],
+    ['互动总量', interactions, `赞 ${data.totals.likes} · 评 ${data.totals.comments} · 转 ${data.totals.shares || 0}`],
     ['引擎状态', data.engine.ready ? '在线' : '离线', data.engine.ready ? `:${data.engine.port}` : '规则与话题降级']
   ];
 
@@ -101,9 +119,9 @@ function renderTopics(topics) {
     const heat = el('span', 'topicitem__heat');
     const track = el('span', 'topicitem__track');
     const fill = el('i');
-    fill.style.width = `${Math.round((topic.heat / maxHeat) * 100)}%`;
+    fill.style.width = `${Math.max(4, Math.round((topic.heat / maxHeat) * 100))}%`;
     track.appendChild(fill);
-    heat.append(track, el('strong', null, topic.heat.toFixed(1)));
+    heat.append(track, el('strong', null, Number(topic.heat).toFixed(1)));
     button.appendChild(heat);
 
     button.addEventListener('click', () => openTopic(topic.word));
@@ -133,7 +151,19 @@ function renderZones(zones) {
 
   zones.forEach((zone) => {
     const row = el('div', 'zonerow');
-    row.appendChild(el('span', 'zonerow__name', zone.name));
+
+    const nameCell = el('span', 'zonerow__name');
+    const analyticsLink = el('a', null, zone.name);
+    analyticsLink.href = zone.analyticsHref || `#analytics?zone=${encodeURIComponent(zone.id || '')}&window=${state.window}`;
+    analyticsLink.title = '在舆情分析查看该区块';
+    nameCell.appendChild(analyticsLink);
+
+    const twinLink = el('a', 'zonerow__twin', '沙盘');
+    twinLink.href = zone.twinHref || `#twin?zone=${encodeURIComponent(zone.twinZoneId || zone.id || '')}&window=${state.window}`;
+    twinLink.title = `在孪生沙盘查看 ${zone.twinZoneName || zone.name || ''}`;
+    nameCell.appendChild(twinLink);
+    row.appendChild(nameCell);
+
     row.appendChild(el('span', null, String(zone.posts)));
     row.appendChild(el('span', null, String(zone.likes)));
     row.appendChild(el('span', null, String(zone.comments)));
@@ -177,7 +207,7 @@ function renderPosts(posts) {
     body.appendChild(meta);
 
     row.appendChild(body);
-    row.appendChild(el('span', 'rankrow__score', post.score.toFixed(1)));
+    row.appendChild(el('span', 'rankrow__score', Number(post.score).toFixed(1)));
     postList.appendChild(row);
   });
 }
@@ -206,11 +236,34 @@ function renderTopicPosts(items) {
   });
 }
 
+function renderTopicLinks(topic) {
+  if (!topicLinks) return;
+  topicLinks.innerHTML = '';
+  if (!topic) {
+    topicLinks.hidden = true;
+    return;
+  }
+  topicLinks.hidden = false;
+
+  const analytics = el('a', 'btn btn--ghost btn--sm', '在舆情分析查看该热点');
+  analytics.href = topic.analyticsHref || `#analytics?zone=${encodeURIComponent(topic.zone || '')}&topic=${encodeURIComponent(topic.word)}&window=${state.window}`;
+  topicLinks.appendChild(analytics);
+
+  const twin = el('a', 'btn btn--primary btn--sm', '在孪生沙盘查看');
+  twin.href = topic.twinHref || `#twin?zone=${encodeURIComponent(topic.twinZoneId || '')}&topic=${encodeURIComponent(topic.word)}&window=${state.window}`;
+  topicLinks.appendChild(twin);
+
+  const note = el('span', 'synclinks__hint', `${topic.twinZoneName || '代表楼栋'} · 同窗口同口径`);
+  topicLinks.appendChild(note);
+}
+
 async function openTopic(word) {
   state.topic = word;
   paintActiveTopic();
   topicPanel.hidden = false;
   topicTitle.textContent = `话题 · #${word}`;
+  const topic = (state.data?.topics || []).find((item) => item.word === word);
+  renderTopicLinks(topic);
   topicPosts.innerHTML = '';
   topicPosts.appendChild(el('p', 'cempty', '话题动态加载中…'));
 
@@ -225,25 +278,36 @@ async function openTopic(word) {
     topicPosts.appendChild(el('p', 'cempty', error.message));
   }
 
-  window.history.replaceState(null, '', `#rankings?topic=${encodeURIComponent(word)}`);
+  const params = new URLSearchParams();
+  params.set('topic', word);
+  params.set('window', state.window);
+  window.history.replaceState(null, '', `#rankings?${params.toString()}`);
   topicPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function closeTopic() {
   state.topic = '';
   topicPanel.hidden = true;
+  renderTopicLinks(null);
   paintActiveTopic();
-  window.history.replaceState(null, '', '#rankings');
+  window.history.replaceState(null, '', `#rankings?window=${state.window}`);
 }
 
-function setWindow(windowKey) {
-  state.window = windowKey;
-  Array.from(windowTabs.children).forEach((tab) => {
-    const active = tab.dataset.window === windowKey;
-    tab.classList.toggle('is-active', active);
-    tab.setAttribute('aria-selected', String(active));
-  });
-  if (state.topic) closeTopic();
+function setWindow(windowKey, options = {}) {
+  const next = VALID_WINDOWS.includes(windowKey) ? windowKey : '24h';
+  if (!VALID_WINDOWS.includes(windowKey)) return;
+  state.window = next;
+  syncTabs();
+  syncTopLinks();
+  if (state.topic) {
+    state.topic = '';
+    topicPanel.hidden = true;
+    renderTopicLinks(null);
+    paintActiveTopic();
+  }
+  if (!options.silent) {
+    window.history.replaceState(null, '', `#rankings?window=${next}`);
+  }
   load();
 }
 
@@ -264,7 +328,10 @@ async function load() {
 
     const time = new Date(data.generatedAt).toLocaleTimeString('zh-CN');
     rankMeta.textContent = `${WINDOW_LABEL[data.window]} · 生成于 ${time}${data.cached ? '（缓存）' : ''}`;
-    rankFoot.textContent = `话题词由 C++ 引擎按文档频次与词长评分抽取，话题热度为窗口内相关动态热度之和 · 每 60 秒自动刷新`;
+    rankFoot.textContent = `与舆情分析、数字孪生共用同一窗口内已发布动态统计：加权互动 = 3 + 赞 + 3×评 + 5×转；区块热度按最高区块归一化到 0–100 · 每 60 秒自动刷新`;
+
+    const activeTopic = (data.topics || []).find((item) => item.word === state.topic);
+    if (state.topic) renderTopicLinks(activeTopic || null);
   } catch (error) {
     toast(error.message);
   }
@@ -277,7 +344,27 @@ windowTabs.addEventListener('click', (event) => {
 
 topicClose.addEventListener('click', closeTopic);
 
+async function applyQuery(query) {
+  const queryWindow = query?.get('window');
+  if (queryWindow && VALID_WINDOWS.includes(queryWindow)) {
+    state.window = queryWindow;
+  }
+  syncTabs();
+  syncTopLinks();
+  await load();
+  const topic = query?.get('topic');
+  if (topic) await openTopic(topic);
+  else {
+    state.topic = '';
+    topicPanel.hidden = true;
+    renderTopicLinks(null);
+    paintActiveTopic();
+  }
+}
+
 async function init() {
+  syncTabs();
+  syncTopLinks();
   await load();
   setInterval(() => {
     if (window.CampusRouter?.current !== 'rankings') return;
@@ -286,7 +373,7 @@ async function init() {
 }
 
 window.CampusViews = window.CampusViews || {};
-window.CampusViews.rankings = { refresh: load, openTopic, closeTopic };
+window.CampusViews.rankings = { refresh: load, openTopic, closeTopic, applyQuery, setWindow };
 
 init();
 })();

@@ -978,6 +978,46 @@ body.is-locked { overflow: hidden; }
 
 .rankbar + .statrow { margin-top: 14px; }
 
+.synclinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.synclinks--topic {
+  margin: 0;
+  padding: 0 18px 12px;
+}
+.synclinks__hint {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.synclinks a {
+  text-decoration: none;
+}
+.zonerow__name a {
+  color: inherit;
+  text-decoration: none;
+}
+.zonerow__name a:hover {
+  color: var(--brand);
+}
+.zonerow__name .zonerow__twin {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--brand);
+}
+.topicpanel__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 0 10px;
+}
+.topicpanel__links a {
+  text-decoration: none;
+}
+
 .topiclist { list-style: none; margin: 0; padding: 0 18px 16px; display: grid; gap: 8px; }
 
 .topicitem__main {

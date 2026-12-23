@@ -214,7 +214,7 @@
     <div class="tw-head__main">
       <p class="pagehead__kicker">数字孪生沙盘 · 51 栋楼宇级</p>
       <h1>此刻校园，哪一栋楼在热</h1>
-      <p class="pagehead__sub">中国矿业大学南湖校区 51 个真实楼栋区块：在线融合全局实时动态与楼栋级孪生样本，支持 30 分钟 / 24 小时 / 7 天三档窗口回放、热力与情绪双图层、trend-v2 多因子态势推演。</p>
+      <p class="pagehead__sub">中国矿业大学南湖校区 51 个真实楼栋区块：与热榜、舆情分析共用同一份已发布动态统计（不再叠加合成样本），支持 30 分钟 / 24 小时 / 7 天三档窗口回放、热力与情绪双图层、trend-v2 多因子态势推演。</p>
     </div>
     <div class="tw-head__side">
       <span class="envtag tw-sync" id="twSync"><i class="tw-dotp"></i><span id="twSyncText">加载中</span></span>
@@ -349,9 +349,9 @@
   </div>
 
   <p class="tw-foot" id="twFoot">
-    热度口径：近 7 天同时段 91 个 5 分钟采样加权互动量的 95 分位为基准，0–100 封顶；互动权重为发布 3、评论 3、点赞 1、转发 5、浏览 0.05，短窗口 30 分钟半衰期；时间片内按片内最大区块归一化。
+    热度口径：与热榜、舆情分析共用同一窗口内已发布动态；加权互动 = 3 + 赞 + 3×评 + 5×转（30 分钟窗口按 30 分钟半衰期衰减），按最高区块归一化到 0–100。
     预警条件：排名 ≤ 2 且动态数 ≥ 2 且负面占比 &gt; 20%。态势推演为 trend-v2 估算值（置信区间 / 因子拆解 / 推演留痕），仅供态势参考。
-    数据源：全局实时动态按代表楼栋映射并入 + 孪生模块内置 51 栋 8 自然日确定性演示样本；高德 3D 底图需在页面填写自己的 JS API Key（仅存浏览器本地，未配置时使用离线真实建筑轮廓沙盘）。
+    数据源：仅使用窗口内已发布实时动态，按代表楼栋映射到 51 栋（不再叠加合成样本）；高德 3D 底图需在页面填写自己的 JS API Key（仅存浏览器本地，未配置时使用离线真实建筑轮廓沙盘）。
   </p>
 
   <div class="tw-modal" id="twProjModal" hidden>
@@ -1819,6 +1819,15 @@
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+    const rankLink = document.getElementById('twinToRankings');
+    if (rankLink) rankLink.href = `#rankings?window=${state.window}${state.focusTopic ? `&topic=${encodeURIComponent(state.focusTopic)}` : ''}`;
+    const legacyZone = { 'dorm-songyuan': 'dorm', 'boxue-1': 'teach', library: 'library', 'canteen-3': 'canteen', 'sports-field': 'field' }[state.zoneId];
+    const opParams = new URLSearchParams();
+    opParams.set('window', state.window);
+    if (legacyZone) opParams.set('zone', legacyZone);
+    if (state.focusTopic) opParams.set('topic', state.focusTopic);
+    const opLink = document.getElementById('twinToAnalytics');
+    if (opLink) opLink.href = `#analytics?${opParams.toString()}`;
   }
 
   function renderAll() {
@@ -2190,6 +2199,28 @@
       ? `来自舆情分析${source}，已定位到数字孪生楼栋「${targetName}」${state.focusTopic ? '并高亮相关事件' : ''} · ${windowLabelOf(state.window)}窗口`
       : `来自舆情分析${source}，已切换至${windowLabelOf(state.window)}窗口`;
     bar.append(el('span', 'tw-focusbar__text', text));
+    const legacyZone = {
+      'dorm-songyuan': 'dorm',
+      'boxue-1': 'teach',
+      library: 'library',
+      'canteen-3': 'canteen',
+      'sports-field': 'field'
+    }[state.zoneId];
+    const rankParams = new URLSearchParams();
+    if (state.focusTopic) rankParams.set('topic', state.focusTopic);
+    rankParams.set('window', state.window);
+    const rankLink = el('a', 'tw-focusbar__link', '在热榜查看同源榜单');
+    rankLink.href = `#rankings?${rankParams.toString()}`;
+    bar.append(rankLink);
+
+    const opParams = new URLSearchParams();
+    opParams.set('window', state.window);
+    if (legacyZone) opParams.set('zone', legacyZone);
+    if (state.focusTopic) opParams.set('topic', state.focusTopic);
+    const opLink = el('a', 'tw-focusbar__link', '在舆情分析查看');
+    opLink.href = `#analytics?${opParams.toString()}`;
+    bar.append(opLink);
+
     const clear = el('button', 'tw-focusbar__clear', '清除联动');
     clear.type = 'button';
     clear.addEventListener('click', () => clearFocus(true));

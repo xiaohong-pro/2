@@ -62,13 +62,18 @@ async function activate(key, query) {
   }
 
   const view = window.CampusViews?.[key];
+  if (key === 'rankings') {
+    // 热榜：applyQuery 内部按 window 重新加载并下钻话题
+    view?.applyQuery?.(query);
+    visited.add(key);
+    return;
+  }
+
   if (visited.has(key)) view?.refresh?.();
   visited.add(key);
 
-  if (key === 'rankings') {
-    const topic = query.get('topic');
-    if (topic) view?.openTopic?.(topic);
-    else view?.closeTopic?.();
+  if (key === 'analytics') {
+    view?.applyQuery?.(query);
   }
 
   if (key === 'twin') {

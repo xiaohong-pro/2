@@ -363,6 +363,7 @@ async function handleAdmin(req, res, url, method, path) {
         db.exec('ROLLBACK');
         throw error;
       }
+      invalidateRankings();
     } else {
       db.prepare("UPDATE comments SET status = 'rejected' WHERE id = ?").run(id);
     }
@@ -665,6 +666,7 @@ export async function handleApi(req, res, url) {
     } catch {
       // 埋点失败不影响分享计数
     }
+    invalidateRankings();
     return send(res, 200, { shareCount });
   }
 
@@ -705,6 +707,7 @@ export async function handleApi(req, res, url) {
     const { like_count: likeCount } = db
       .prepare('SELECT like_count FROM posts WHERE id = ?')
       .get(postId);
+    invalidateRankings();
     return send(res, 200, { liked: !existing, likeCount });
   }
 
@@ -801,6 +804,7 @@ export async function handleApi(req, res, url) {
         message: '评论已提交人工复核，通过后展示'
       });
     }
+    invalidateRankings();
     return send(res, 201, { comment: commentOut(row, viewer.uid), moderation: summary });
   }
 

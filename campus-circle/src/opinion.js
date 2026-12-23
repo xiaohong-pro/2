@@ -1,8 +1,29 @@
 import { db } from './db.js';
-import { engineStatus, extractKeywords } from './engine.js';
-import { getRankings } from './rankings.js';
+import { engineStatus } from './engine.js';
 import { buildTwinOverview, getTwinZone, normalizeTwinWindow } from './twin.js';
-import { findTwinZone } from './twin-zones.js';
+import {
+  INSIGHT_WINDOWS,
+  INSIGHT_WINDOW_KEYS,
+  INSIGHT_ZONES,
+  INSIGHT_POST_COLUMNS,
+  buildInsightAnalyticsHref,
+  buildInsightRankingsHref,
+  buildInsightSnapshot,
+  buildInsightTwinHref,
+  insightBaseWeight,
+  insightEmotionOf,
+  insightHeatAnchor,
+  insightHeatWeight,
+  insightIso,
+  insightNum,
+  insightRingDelta,
+  insightRound,
+  insightWindowRange,
+  insightZoneIdOf,
+  isNoiseInsightTopic,
+  normalizeInsightWindow,
+  normalizeInsightZone
+} from './insight-core.js';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,59 +64,25 @@ db.exec(`
   );
 `);
 
-/** 统计窗口固定 30m / 24h / 7d，分别切 6 / 24 / 7 个时间片。非法值回退 24h。 */
-const WINDOWS = {
-  '30m': { ms: 30 * 60 * 1000, buckets: 6, label: '近 30 分钟', short: '30 分钟' },
-  '24h': { ms: 24 * 3600 * 1000, buckets: 24, label: '近 24 小时', short: '24 小时' },
-  '7d': { ms: 7 * 24 * 3600 * 1000, buckets: 7, label: '近 7 天', short: '7 天' }
-};
+/** 统计窗口固定 30m / 24h / 7d，与热榜、数字孪生共用窗口定义。非法值回退 24h。 */
+const WINDOWS = INSIGHT_WINDOWS;
 
-export const OPINION_WINDOWS = Object.keys(WINDOWS);
-export const normalizeOpinionWindow = (value) => (value in WINDOWS ? value : '24h');
+export const OPINION_WINDOWS = INSIGHT_WINDOW_KEYS;
+export const normalizeOpinionWindow = normalizeInsightWindow;
 
 // 舆情分析沿用全局五区块；数字孪生 v2 使用 51 个楼栋级区块，
 // 通过代表楼栋映射（宿舍区→松苑宿舍楼、教学楼 A→博学楼1号楼、第三食堂→第三食堂（梅苑餐厅）等）联动定位。
-const BASE_ZONES = [
-  { id: 'dorm', name: '宿舍区', short: '宿舍' },
-  { id: 'teach', name: '教学楼 A', short: '教学' },
-  { id: 'library', name: '图书馆', short: '图书馆' },
-  { id: 'canteen', name: '第三食堂', short: '食堂' },
-  { id: 'field', name: '操场', short: '操场' }
-];
-
-export const OPINION_ZONES = BASE_ZONES.map((zone) => {
-  const target = findTwinZone(zone.id);
-  return {
-    ...zone,
-    twinZoneId: target?.id || zone.id,
-    twinZoneName: target?.name || zone.name
-  };
-});
+export const OPINION_ZONES = INSIGHT_ZONES;
 
 const ZONE_BY_NAME = new Map(OPINION_ZONES.map((zone) => [zone.name, zone]));
 const ZONE_BY_ID = new Map(OPINION_ZONES.map((zone) => [zone.id, zone]));
 const twinZoneOf = (zoneId) => ZONE_BY_ID.get(zoneId) || OPINION_ZONES[0];
 
 /** 生成从舆情分析板块跳转到孪生沙盘并定位到对应楼栋/事件的深链 */
-export function buildTwinHref(zoneId, topic = '', windowKey = '24h') {
-  const zone = twinZoneOf(zoneId);
-  const params = new URLSearchParams();
-  params.set('zone', zone.twinZoneId);
-  if (topic) params.set('topic', String(topic));
-  params.set('window', normalizeOpinionWindow(windowKey));
-  return `#twin?${params.toString()}`;
-}
-const zoneIdOf = (value) => {
-  const text = String(value || '');
-  return ZONE_BY_ID.get(text)?.id || ZONE_BY_NAME.get(text)?.id || 'dorm';
-};
+export const buildTwinHref = buildInsightTwinHref;
+const zoneIdOf = insightZoneIdOf;
 
-export function normalizeZoneFilter(value) {
-  if (!value || value === 'all') return 'all';
-  const text = String(value);
-  const zone = ZONE_BY_ID.get(text) || ZONE_BY_NAME.get(text);
-  return zone ? zone.id : 'all';
-}
+export const normalizeZoneFilter = normalizeInsightZone;
 
 const RISK_ORDER = { high: 3, medium: 2, low: 1, none: 0 };
 const RISK_ACTION = {
@@ -107,23 +94,11 @@ const RISK_ACTION = {
 const RISK_TO_RULE = { none: 'L1', low: 'L2', medium: 'L3', high: 'L4' };
 const ATTENTION_RANK = { L4: 4, L3: 3, L2: 2, L1: 1 };
 const BEHAVIORS = new Set(['view', 'repost', 'favorite', 'like', 'comment']);
-// N-gram 抽取会把口语里的虚词、时间词也带出来，热点事件只保留有指代意义的话题词
-const TOPIC_STOPWORDS = new Set([
-  '已经', '晚上', '早上', '上午', '中午', '下午', '今天', '昨天', '明天', '现在', '当时', '最近',
-  '比上', '位置', '时候', '感觉', '真的', '可以', '什么', '怎么', '没有', '知道', '看到', '发现',
-  '希望', '能不能', '有没有', '是不是', '这个', '那个', '这些', '那些', '我们', '他们', '她们',
-  '自己', '一个', '一下', '就是', '不是', '还是', '但是', '因为', '所以', '如果', '然后', '而且',
-  '还有', '同学', '学校', '大家', '有点', '一起', '以后', '之前', '之后', '到底', '好像', '可能',
-  '应该', '需要', '进行', '关于', '对于', '比较', '非常', '特别', '一直', '一些', '很多', '不少'
-]);
-const isNoiseTopic = (word) => !word || TOPIC_STOPWORDS.has(word) || /^[的了呢吗啊吧呀哦嗯哈]+$/.test(word);
+const isNoiseTopic = isNoiseInsightTopic;
 
-const iso = (ms) => new Date(ms).toISOString();
-const num = (value) => Number(value || 0);
-const round = (value, digits = 2) => {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-};
+const iso = insightIso;
+const num = insightNum;
+const round = insightRound;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const all = (sql, ...params) => db.prepare(sql).all(...params);
 const one = (sql, ...params) => db.prepare(sql).get(...params);
@@ -138,52 +113,12 @@ function bucketLabel(stamp, windowKey) {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** 与孪生模块一致的窗口对齐方式：30m 对齐 5 分钟、24h 对齐整点、7d 对齐自然日。 */
-function windowRange(windowKey, now = Date.now()) {
-  const cfg = WINDOWS[windowKey];
-  const bucketMs = cfg.ms / cfg.buckets;
-  let start;
-  if (windowKey === '30m') {
-    start = Math.floor(now / bucketMs) * bucketMs - (cfg.buckets - 1) * bucketMs;
-  } else if (windowKey === '24h') {
-    const date = new Date(now);
-    date.setMinutes(0, 0, 0);
-    start = date.getTime() - (cfg.buckets - 1) * bucketMs;
-  } else {
-    const date = new Date(now);
-    date.setHours(0, 0, 0, 0);
-    start = date.getTime() - (cfg.buckets - 1) * bucketMs;
-  }
-  return {
-    start,
-    end: start + cfg.buckets * bucketMs,
-    prevStart: start - cfg.ms,
-    prevEnd: start,
-    bucketMs,
-    now
-  };
-}
+const windowRange = insightWindowRange;
+const baseWeight = insightBaseWeight;
+const heatWeight = insightHeatWeight;
+const ringDelta = insightRingDelta;
 
-const baseWeight = (row) =>
-  3 + num(row.like_count) + 3 * num(row.comment_count) + 5 * num(row.share_count);
-
-function heatWeight(row, windowKey, now) {
-  const base = baseWeight(row);
-  if (windowKey !== '30m') return base;
-  const ageMinutes = Math.max(0, (now - new Date(row.created_at).getTime()) / 60000);
-  return base * 0.5 ** (ageMinutes / 30);
-}
-
-/** 环比：返回百分比（保留 1 位小数）；上一周期为 0 且本期有值时返回 null（新增）。 */
-function ringDelta(current, previous) {
-  if (previous > 0) return Math.round(((current - previous) / previous) * 1000) / 10;
-  if (current > 0) return null;
-  return 0;
-}
-
-const POST_COLUMNS = `id, user_id, content, zone, like_count, comment_count, share_count,
-  emotion, emotion_score, emotion_source, cpp_emotion, ai_sentiment, ai_score, ai_confidence,
-  ai_irony, ai_topic, ai_intent, risk_level, risk_score, created_at`;
+const POST_COLUMNS = INSIGHT_POST_COLUMNS;
 
 function fetchPosts(startMs, endMs, zoneFilter = 'all') {
   const params = [iso(startMs), iso(endMs)];
@@ -270,34 +205,25 @@ export async function getOverview(windowKey, zoneValue) {
   const window = normalizeOpinionWindow(windowKey);
   const config = WINDOWS[window];
   const focus = normalizeZoneFilter(zoneValue);
-  const range = windowRange(window, Date.now());
+  const anchor = insightHeatAnchor(Date.now());
+  const range = windowRange(window, anchor);
+  // 与热榜、数字孪生共用同一份窗口统计（发布量、互动量、区块热度完全一致）
+  const snapshot = await buildInsightSnapshot(window, { now: anchor });
 
   // ---- KPI（全局口径，不随区域筛选变化）----
-  const published = count(
-    "SELECT COUNT(*) AS n FROM posts WHERE status='published' AND created_at >= ? AND created_at < ?",
-    iso(range.start),
-    iso(range.end)
-  );
+  const published = snapshot.totals.posts;
   const publishedPrevious = count(
     "SELECT COUNT(*) AS n FROM posts WHERE status='published' AND created_at >= ? AND created_at < ?",
     iso(range.prevStart),
     iso(range.prevEnd)
   );
-  const likes = count(
-    'SELECT COUNT(*) AS n FROM likes WHERE created_at >= ? AND created_at < ?',
-    iso(range.start),
-    iso(range.end)
-  );
+  const likes = snapshot.totals.likes;
   const likesPrevious = count(
     'SELECT COUNT(*) AS n FROM likes WHERE created_at >= ? AND created_at < ?',
     iso(range.prevStart),
     iso(range.prevEnd)
   );
-  const comments = count(
-    "SELECT COUNT(*) AS n FROM comments WHERE status='published' AND created_at >= ? AND created_at < ?",
-    iso(range.start),
-    iso(range.end)
-  );
+  const comments = snapshot.totals.comments;
   const commentsPrevious = count(
     "SELECT COUNT(*) AS n FROM comments WHERE status='published' AND created_at >= ? AND created_at < ?",
     iso(range.prevStart),
@@ -309,9 +235,9 @@ export async function getOverview(windowKey, zoneValue) {
   const repostsPrevious = eventCount('repost', range.prevStart, range.prevEnd, 24 * 3600 * 1000);
 
   const kpi = [
-    { key: 'posts', name: '发布量', value: published, previous: publishedPrevious, delta: ringDelta(published, publishedPrevious), hint: '审核通过并进入信息流' },
+    { key: 'posts', name: '发布量', value: published, previous: publishedPrevious, delta: ringDelta(published, publishedPrevious), hint: '窗口内已发布动态' },
     { key: 'views', name: '浏览量', value: views, previous: viewsPrevious, delta: ringDelta(views, viewsPrevious), hint: '同一用户 10 分钟内去重' },
-    { key: 'interactions', name: '互动量', value: likes + comments, previous: likesPrevious + commentsPrevious, delta: ringDelta(likes + comments, likesPrevious + commentsPrevious), hint: '点赞 + 评论，转发单列' },
+    { key: 'interactions', name: '互动量', value: snapshot.totals.interactions, previous: likesPrevious + commentsPrevious, delta: ringDelta(snapshot.totals.interactions, likesPrevious + commentsPrevious), hint: '窗口内动态的点赞 + 评论' },
     { key: 'reposts', name: '转发量', value: reposts, previous: repostsPrevious, delta: ringDelta(reposts, repostsPrevious), hint: '同一用户 24 小时内去重' }
   ];
 
@@ -388,78 +314,19 @@ export async function getOverview(windowKey, zoneValue) {
     null
   );
 
-  // ---- 区块排行（同一统计窗口；热度以窗口内最高区块归一为 100）----
-  const allCurrent = fetchPosts(range.start, range.end, 'all');
-  const previousRows = all(
-    `SELECT zone, like_count, comment_count, share_count FROM posts
-     WHERE status='published' AND created_at >= ? AND created_at < ?`,
-    iso(range.prevStart),
-    iso(range.prevEnd)
-  );
-
-  const aggregates = new Map(
-    OPINION_ZONES.map((zone) => [
-      zone.id,
-      { posts: 0, likes: 0, comments: 0, shares: 0, negative: 0, positive: 0, neutral: 0, heatSum: 0, baseSum: 0 }
-    ])
-  );
-  allCurrent.forEach((row) => {
-    const zoneId = zoneIdOf(row.zone);
-    const item = aggregates.get(zoneId);
-    item.posts += 1;
-    item.likes += num(row.like_count);
-    item.comments += num(row.comment_count);
-    item.shares += num(row.share_count);
-    item.heatSum += heatWeight(row, window, range.now);
-    item.baseSum += baseWeight(row);
-    const emotion = row.emotion === 'positive' || row.emotion === 'negative' ? row.emotion : 'neutral';
-    item[emotion] += 1;
-  });
-  const previousBase = new Map(OPINION_ZONES.map((zone) => [zone.id, 0]));
-  previousRows.forEach((row) => {
-    const zoneId = zoneIdOf(row.zone);
-    previousBase.set(zoneId, (previousBase.get(zoneId) || 0) + baseWeight(row));
-  });
-
-  const maxHeat = Math.max(0, ...[...aggregates.values()].map((item) => item.heatSum));
-  const zones = OPINION_ZONES.map((zone) => {
-    const item = aggregates.get(zone.id);
-    const previous = previousBase.get(zone.id) || 0;
-    return {
-      id: zone.id,
-      name: zone.name,
-      short: zone.short,
-      twinZoneId: zone.twinZoneId,
-      twinZoneName: zone.twinZoneName,
-      posts: item.posts,
-      likes: item.likes,
-      comments: item.comments,
-      shares: item.shares,
-      interactions: item.likes + item.comments,
-      negative: item.negative,
-      positive: item.positive,
-      neutral: item.neutral,
-      negativeRatio: item.posts ? round(item.negative / item.posts, 3) : 0,
-      weighted: round(item.heatSum, 1),
-      heat: maxHeat > 0 ? Math.round((item.heatSum / maxHeat) * 100) : 0,
-      delta: ringDelta(item.baseSum, previous),
-      rank: 0,
-      alert: false
-    };
-  })
-    .sort((a, b) => b.heat - a.heat || b.weighted - a.weighted || b.posts - a.posts)
-    .map((zone, index) => {
-      const ranked = { ...zone, rank: index + 1 };
-      ranked.alert = ranked.rank <= 2 && ranked.posts >= 2 && ranked.negativeRatio > 0.2;
-      return ranked;
-    });
+  // ---- 区块排行：直接复用统一快照（与热榜、孪生同源同口径）----
+  const zones = snapshot.zones.map((zone) => ({
+    ...zone,
+    analyticsHref: buildInsightAnalyticsHref(zone.id, window),
+    rankingsHref: buildInsightRankingsHref('', window)
+  }));
 
   const visibleZones = focus === 'all' ? zones : zones.filter((zone) => zone.id === focus);
 
   return {
     window,
     label: config.label,
-    generatedAt: new Date().toISOString(),
+    generatedAt: snapshot.generatedAt,
     dataDelayNote: '数据延迟 12s',
     buckets: config.buckets,
     bucketMs: range.bucketMs,
@@ -467,14 +334,18 @@ export async function getOverview(windowKey, zoneValue) {
     windows: OPINION_WINDOWS.map((key) => ({ key, label: WINDOWS[key].short })),
     kpi,
     totals: {
-      posts: published,
-      likes,
-      comments,
-      shares: allCurrent.reduce((sum, row) => sum + num(row.share_count), 0),
-      interactions: likes + comments,
+      posts: snapshot.totals.posts,
+      likes: snapshot.totals.likes,
+      comments: snapshot.totals.comments,
+      shares: snapshot.totals.shares,
+      interactions: snapshot.totals.interactions,
       views,
       reposts,
-      negative: allCurrent.filter((row) => row.emotion === 'negative').length
+      negative: snapshot.totals.negative,
+      positive: snapshot.totals.positive,
+      neutral: snapshot.totals.neutral,
+      weighted: snapshot.totals.weighted,
+      topics: snapshot.totals.topics
     },
     peak: peakBucket && peakBucket.posts > 0
       ? { label: peakBucket.label, posts: peakBucket.posts, negative: peakBucket.negative }
@@ -683,15 +554,15 @@ const similarity = (left, right) => {
 export async function getHotspots(windowKey) {
   const window = normalizeOpinionWindow(windowKey);
   const config = WINDOWS[window];
-  const now = Date.now();
-  const range = windowRange(window, now);
-  const ranked = await getRankings(window === '7d' ? '7d' : '24h');
+  const anchor = insightHeatAnchor(Date.now());
+  const range = windowRange(window, anchor);
+  // 与热榜使用同一统计快照（30m 不再误用 24h 快照词）
+  const snapshot = await buildInsightSnapshot(window, { now: anchor, includeRows: true });
+  const windowPosts = snapshot.rows;
 
-  // C++ 引擎对窗口内全部动态抽取话题词（最多 12 个），再合并热榜快照话题，避免长窗口漏掉核心话题
-  const windowPosts = fetchPosts(range.start, range.end, 'all');
-  const extracted = (await extractKeywords(windowPosts.map((row) => row.content.slice(0, 200)))) || [];
-  const extractedWords = extracted.map((item) => String(item.word || '').trim()).filter((word) => !isNoiseTopic(word));
-  const snapshotWords = (ranked.topics || [])
+  // C++ 引擎对窗口内全部动态抽取话题词（最多 12 个），再合并统一榜单快照话题，避免长窗口漏掉核心话题
+  const extractedWords = (snapshot.keywords || []).map((word) => String(word || '').trim()).filter((word) => !isNoiseTopic(word));
+  const snapshotWords = (snapshot.topics || [])
     .map((topic) => String(topic.word || '').trim())
     .filter((word) => !isNoiseTopic(word));
   const words = [...new Set([...extractedWords, ...snapshotWords])];
@@ -701,18 +572,11 @@ export async function getHotspots(windowKey) {
   for (const topic of topics) {
     const word = String(topic.word || '').trim();
     if (!word) continue;
-    const like = `%${word}%`;
 
-    const curRows = all(
-      `SELECT id, content, zone, like_count, comment_count, share_count, emotion, risk_level, created_at
-       FROM posts WHERE status='published' AND content LIKE ? AND created_at >= ? AND created_at < ?
-       ORDER BY created_at ASC`,
-      like,
-      iso(range.start),
-      iso(range.end)
-    );
+    const curRows = windowPosts.filter((row) => String(row.content || '').includes(word));
     if (curRows.length === 0) continue;
 
+    const like = `%${word}%`;
     const prevRows = all(
       `SELECT id, like_count, comment_count, share_count, created_at
        FROM posts WHERE status='published' AND content LIKE ? AND created_at >= ? AND created_at < ?`,
@@ -902,7 +766,9 @@ export async function getHotspots(windowKey) {
       growthLabel: item.isNew ? '新上榜' : `+${item.growthPct}%`,
       twinZoneId: twinTarget.twinZoneId,
       twinZoneName: twinTarget.twinZoneName,
-      twinHref: buildTwinHref(item.zone, item.word, window)
+      twinHref: buildTwinHref(item.zone, item.word, window),
+      rankingsHref: buildInsightRankingsHref(item.word, window),
+      analyticsHref: buildInsightAnalyticsHref(item.zone, window, item.word)
     };
   });
 
