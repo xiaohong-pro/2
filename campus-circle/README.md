@@ -89,6 +89,98 @@ node scripts/smoke-opinion.mjs
 
 覆盖登录、发帖、热门排序、敏感词拦截、人工复核、SimHash 去重、规则增删与热重载、点赞与取消、评论发布 / 拦截 / 复核、舆情统计与热点排序、热榜双窗口 / 缓存 / 话题下钻、Python 语义服务就绪、反讽识别与情绪修正、看板 AI 统计、舆情分析三视图接口 / 区块下钻 / 导出下载 / 前端挂载（`smoke-opinion.mjs`）、孪生总览（51 楼栋）/ 楼栋几何与分类 / 0–100 热度 / 时间轴 51 楼栋分片 / 窗口回退 / 楼栋下钻与推演留痕 / 旧五区标识兼容 / trend-v2 推演区间 / 事件流与预警结构 / 非法区块 404、知识库索引 / 检索命中 / 问答引用 / 空查询拒绝、统一控制台六视图与旧地址跳转；结束后会删除测试产生的动态、评论与点赞。
 
+## Portal 三角色工作台
+
+`/portal/` 是原生 HTML / CSS / JavaScript 实现的清透三栏工作台，`src/modules/portal/` 是挂在现有 Node 主服务上的独立后端模块。系统提供学号密码认证、学生 / 管理人员 / 学校领导三类角色界面、角色主页、完整内容互动、举报、热榜和账号生命周期能力；旧控制台与原有 `/api/` 接口保持可用。
+
+### 初始化与启动
+
+启动服务会自动执行增量迁移，保留原有用户和动态。首次使用 Portal 前，先初始化三类账号：
+
+```powershell
+node scripts/portal-bootstrap.mjs
+node server.js
+```
+
+启动后访问 `http://localhost:3000/portal/`。学生可使用主页、信息流、热榜、知识库和账号中心；管理人员额外拥有审核台；学校领导还拥有舆情看板和数字孪生入口。
+
+脚本向标准输出返回 JSON，默认账号如下，密码为每次生成的随机一次性密码：
+
+| 角色 | 默认学号 | 权限 |
+|---|---|---|
+| `student` | `2023010101` | 个人主页、信息流、发布与互动、账号中心 |
+| `moderator` | `9000000001` | 学生能力、审核与举报待办 |
+| `leader` | `9000000002` | 学生能力、舆情概览与伙伴管理接口 |
+
+首次登录必须改密。可用 `PORTAL_STUDENT_NO`、`PORTAL_MODERATOR_NO`、`PORTAL_LEADER_NO` 及对应 `*_NAME` 环境变量覆盖账号资料。**重复执行初始化会重置这三类账号的密码、撤销其全部会话并取消待注销状态，请勿对在用账号误执行。** 输出含敏感初始密码，不要写入日志或提交到仓库。
+
+默认数据库为 `data/campus.db`；测试或多实例隔离时，在启动、初始化和基准脚本中设置相同的 `PORTAL_DB_PATH`。升级前仍应备份数据库；回滚应用代码不会自动删除新增表或字段。
+
+### 认证与请求约定
+
+- 登录成功后写入 `portal_session` 与 `portal_csrf` Cookie（`HttpOnly`、`SameSite=Lax`，HTTPS 下增加 `Secure`），会话 12 小时无操作过期、7 天绝对过期。
+- 所有写请求必须带同源 `Origin`；除登录外，已登录写请求还必须带 `X-CSRF-Token`，其值来自登录或 `GET /api/portal/auth/session` 响应的 `data.csrfToken`。
+- JSON 请求使用 `Content-Type: application/json`，请求体上限 32 KiB。发布动态、评论、分享和举报可携带 8–128 字符的 `Idempotency-Key`；相同键只能重放相同请求体。
+- 密码使用 Node 内置 scrypt，连续登录失败会临时锁定账号；修改密码后撤销其他会话。注销有 7 天冷静期，到期由生命周期任务清除个人标识、匿名化历史内容并撤销所有会话。
+- 成功响应统一为 `{ "data": ..., "meta": { "requestId": ... } }`，失败为 `{ "error": { "code", "message", "requestId", "details" } }`。审核引擎不可用时内容进入待审；热榜优先返回标记为 `stale` 的缓存，无缓存时返回 503。
+
+### Portal API
+
+以下路径均带 `/api/portal` 前缀；完整字段、状态码和错误模型见 `docs/contracts/portal-openapi.yaml`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/auth/login` | 学号 + 密码登录，返回角色导航与 CSRF 令牌 |
+| GET | `/auth/session` | 当前会话、注销状态与 CSRF 令牌 |
+| POST | `/auth/logout` | 撤销当前会话并清除 Cookie |
+| POST | `/auth/password` | 验证原密码并改密 |
+| GET / DELETE | `/auth/sessions[/:id]` | 查看或撤销自己的会话 |
+| POST / DELETE | `/account/deletion` | 申请注销或撤销冷静期内的注销 |
+| GET | `/home` | 按学生、管理人员或学校领导角色一次聚合主页 |
+| GET / POST | `/posts` | 最新 / 热门游标信息流，发布动态 |
+| GET / PATCH / DELETE | `/posts/:id` | 查看、编辑后重审、作者软删除 |
+| PUT / DELETE | `/posts/:id/like` | 点赞或取消点赞 |
+| GET / POST | `/posts/:id/comments` | 评论列表或发布评论 |
+| POST | `/posts/:id/share` | 分享计数与深链 |
+| POST | `/reports` | 举报动态或评论 |
+| GET | `/rankings?window=30m\|24h\|7d` | 统一口径的话题、区块与热帖榜，缓存 60 秒 |
+| GET | `/topics/:word/posts` | 话题下钻与游标分页 |
+
+热门信息流复用 C++ 热度公式，同秒首屏共享一次构建，写操作立即失效首屏缓存；游标绑定固定评分快照，计数变化或缓存失效不会造成跨页重复、遗漏或新动态插入，后续页会复查当前公开状态，已删除或转审核内容不会随旧快照返回。快照保留 5 分钟，过期后返回 409 提示刷新。主热榜通过构建代数隔离写入期间的异步结果，避免旧数据重新进入缓存。
+
+### 伙伴集成
+
+- Portal 与旧业务共用 `posts`、`comments`、`likes` 和五区块字典，并复用 C++ 审核、情绪、热度与话题算法；新旧写操作均通过 `PartnerCacheAdapter` 同步失效双端榜单缓存，公开查询与数字孪生只统计 `published` 内容。
+- 旧 `/api/auth/*` Bearer 登录和学生接口保持兼容，并拒绝注销或冷静期账号。旧管理接口仍接受 `X-Admin-Key`，同时由 `PartnerAuthAdapter` 识别 Portal 的 `moderator / leader` 会话；学生会话访问管理接口返回 403，Portal 管理会话的伙伴写请求同样校验同源 Origin 和 CSRF。
+- 伙伴审核台、舆情看板、数字孪生和知识库继续沿用原路由。本模块新增 `/portal/`、`/api/portal/` 分发和后台任务，通过角色导航与伙伴模块集成，不重写伙伴页面。
+
+### Portal 测试与性能脚本
+
+```powershell
+# 单元、SQLite 集成和 API 契约测试（均使用临时数据库）
+npm run test:portal
+
+# 三角色完整业务冒烟，内部创建并清理临时数据库
+npm run test:portal:smoke
+
+# 服务运行时执行旧版完整回归；可用 BASE_URL 指向隔离服务
+node scripts/smoke.mjs
+```
+
+基准脚本默认写入 10,000 条测试动态，以 50 并发各采样 100 次，检查主页 / 信息流 P95 ≤500ms、热榜缓存 P95 ≤200ms、写入 P95 ≤1000ms 和错误率 <1%。它要求正常运行的 C++ 引擎及显式隔离确认：
+
+```powershell
+$env:PORTAL_BENCH_CONFIRM_ISOLATED='1'
+$env:PORTAL_BASE_URL='http://127.0.0.1:3001'
+$env:PORTAL_DB_PATH='C:\path\to\isolated-benchmark.db'  # 必须与被测服务一致
+$env:PORTAL_BENCH_STUDENT_NO='2023010101'
+$env:PORTAL_BENCH_PASSWORD='bootstrap 输出的当前密码'
+node scripts/portal-benchmark.mjs
+```
+
+可用 `PORTAL_BENCH_POSTS`、`PORTAL_BENCH_SAMPLES`、`PORTAL_BENCH_CONCURRENCY` 调整规模。脚本结束会清理本次 fixture 和接口产生的动态，但首登改密会保留；只应对可丢弃的隔离数据库执行。规格基线特指 2C4G 环境，其他机器输出只能作为当前环境实测，不能替代正式验收。
+
+
 ## C++ 规则引擎
 
 `engine/src/main.cpp` 是单文件实现，编译后以独立进程运行在 `127.0.0.1:7071`，由 Node 自动拉起与探活。
@@ -281,9 +373,14 @@ campus-circle/
 ├─ src/twin-domain.js     热度基准、情绪、预警与 trend-v2 推演纯函数
 ├─ src/opinion.js         舆情分析：概览、情绪、待关注、热点挖掘、区块下钻、CSV 导出与行为事件
 ├─ src/rules.js           规则文件读写与校验
+├─ src/modules/portal/    Portal 路由、控制器、服务、仓储、策略、适配器、校验与后台任务
 ├─ public/                信息流、热榜、舆情分析、审核台、数字孪生沙盘、知识库问答（原生 HTML / CSS / JS）
 ├─ public/twin.js|twin.css  楼栋级数字孪生视图脚本与样式（离线 SVG / 可选高德 3D）
 ├─ scripts/smoke.mjs      接口冒烟测试
+├─ public/portal/         Portal 三角色工作台前端（原生 HTML / CSS / JS）
+├─ docs/contracts/portal-openapi.yaml
+├─ tests/portal/          单元、SQLite 集成与 API 契约测试
+├─ scripts/portal-bootstrap.mjs / portal-smoke.mjs / portal-benchmark.mjs
 ├─ scripts/smoke-opinion.mjs       舆情分析模块黑盒断言
 ├─ scripts/seed-opinion-demo.mjs   舆情分析演示数据（近 30 分钟 / 24 小时 / 7 天）
 ├─ OPINION_ANALYSIS.md    舆情分析模块贡献说明
@@ -316,3 +413,4 @@ campus-circle/
 ## 项目状态
 
 七个模块已全部交付：登录与信息流 → 内容风控与审核台 → 点赞评论与舆情统计 → 热榜与话题聚合 → AI 语义识别 → 数字孪生沙盘（51 楼栋级真实轮廓 + trend-v2 推演）→ 本地知识库与 LLM 问答。后续可扩展方向：预聚合表与 Redis 缓存支撑更高并发、把楼栋级子区块升级为全局数据模型、引入事件传播模型替代统计推演、用向量检索与多轮对话增强知识库。
+七个原有模块已全部交付：登录与信息流 → 内容风控与审核台 → 点赞评论与舆情统计 → 热榜与话题聚合 → AI 语义识别 → 数字孪生沙盘（51 楼栋级真实轮廓 + trend-v2 推演）→ 本地知识库与 LLM 问答；三角色 Portal 工作台已挂载到同一服务。后续可扩展方向：预聚合表与 Redis 缓存支撑更高并发、把楼栋级子区块升级为全局数据模型、引入事件传播模型替代统计推演、用向量检索与多轮对话增强知识库。

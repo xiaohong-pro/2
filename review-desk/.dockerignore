@@ -1,0 +1,10 @@
+target/
+data/
+.git/
+.idea/
+.vscode/
+*.log
+*.zip
+*.jar
+.env
+docs/

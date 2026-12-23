@@ -1,0 +1,19 @@
+# 构建输出（编译中间产物，不入库）
+/out/
+/dist/
+
+# 门禁临时产物
+/out/gate/
+/out/test-report.txt
+
+# 门禁工具（JaCoCo agent / cli，由 tools/gate.ps1 按校验和自动获取，不入库）
+/tools/lib/*.jar
+
+# 本地工具与缓存
+*.log
+*.tmp
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

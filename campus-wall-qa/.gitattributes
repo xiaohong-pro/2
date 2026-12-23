@@ -1,0 +1,9 @@
+# 文本文件统一以 LF 存储与检出（与 .editorconfig 一致）
+* text=auto eol=lf
+
+# Git 钩子必须为 LF，否则 sh 解释器会报 \r 错误
+.githooks/* text eol=lf
+
+# 制品为二进制，禁止换行转换与差异对比
+*.jar binary
+*.zip binary

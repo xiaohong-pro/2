@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, dev ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  build:
+    name: 测试与打包（JDK 17）
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 17 与 Maven 缓存
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: 运行 53 个测试（领域不变式 + 集成测试 + AI 引擎）
+        run: mvn -B -ntp test
+
+      - name: 打包可执行 jar
+        run: mvn -B -ntp -DskipTests package
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-desk-jar
+          path: target/review-desk.jar
+          retention-days: 7

@@ -58,7 +58,34 @@ node scripts/smoke.mjs
 
 ## 协作约定
 
-- `main` 分支保持可运行；功能开发从 `feat/xxx` 分支提交 Pull Request
+`main` 分支受保护：必须提交 Pull Request 并由 1 位组员审批，只允许线性历史，禁止强推与删除分支，管理员同样受约束。
+
+- 分支命名：`feat/xxx`、`fix/xxx`、`docs/xxx`、`refactor/xxx`、`test/xxx`
 - 提交信息前缀沿用 `feat` / `fix` / `docs` / `refactor` / `test`
+- 合并方式统一为 Squash，合并后源分支自动删除
 - 密钥（`llm.key`、`data/secret.key`）、SQLite 数据库文件、含个人信息的实验报告不入库，规则见 `.gitignore`
 - 接口契约以 `campus-circle/README.md` 为准，改动接口需同步更新该文档
+
+日常流程：
+
+```powershell
+git switch main
+git pull
+git switch -c feat/xxx
+
+# 改动后
+git add -A
+git commit -m "feat: 说明这次改了什么"
+git push -u origin feat/xxx
+gh pr create --fill --base main
+```
+
+审批与合并：
+
+```powershell
+gh pr view --web      # 网页里查看 diff、审批、Squash 合并
+gh pr status          # 命令行查看自己相关 PR 的状态
+```
+
+紧急情况需要绕过审批时，先由仓库管理员临时把审批数降为 0 或关闭分支保护，处理完立即恢复，并在 PR 里说明原因。
+

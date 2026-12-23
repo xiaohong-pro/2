@@ -11,6 +11,12 @@
     "start": "node server.js",
     "start:llm": "powershell -NoProfile -ExecutionPolicy Bypass -File start-llm.ps1",
     "smoke": "node scripts/smoke.mjs",
+    "test:portal:unit": "node --test tests/portal/unit/*.test.js",
+    "test:portal:integration": "node --test tests/portal/integration/*.test.js",
+    "test:portal:contract": "node --test tests/portal/contract/*.test.js",
+    "test:portal": "npm run test:portal:unit && npm run test:portal:integration && npm run test:portal:contract",
+    "test:portal:smoke": "node scripts/portal-smoke.mjs",
+    "test:portal:benchmark": "node scripts/portal-benchmark.mjs",
     "build:engine": "engine\\build.cmd"
   }
 }

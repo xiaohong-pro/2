@@ -1,0 +1,24 @@
+#!/bin/sh
+# pre-commit 钩子：提交前执行质量门禁（编译 / 规范 / 用例 / 覆盖矩阵）
+# 完整门禁（含制品冒烟）由 MR 与 release 阶段执行：tools/gate.ps1 -Stage mr|release
+# 启用方式：git config core.hooksPath .githooks
+
+if [ ! -f tools/gate.ps1 ]; then
+  # 工程化脚本尚未合入（如基线提交），跳过
+  exit 0
+fi
+
+if ! command -v powershell >/dev/null 2>&1; then
+  echo "[pre-commit] 未找到 powershell，跳过门禁（请改用 tools/gate.ps1 手动执行）" >&2
+  exit 0
+fi
+
+echo "[pre-commit] 执行质量门禁 ..."
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/gate.ps1 -Stage pre-commit
+if [ $? -ne 0 ]; then
+  echo "" >&2
+  echo "[pre-commit] 质量门禁未通过，提交已终止。修复后重试，或查看上方的门禁明细。" >&2
+  exit 1
+fi
+
+exit 0

@@ -1,0 +1,73 @@
+# 内容审核台 · 一键部署（MySQL 8 + 审核台服务 + 内嵌审核工作台）
+# 用法：
+#   1. 复制 .env.example 为 .env，按需修改密码/令牌（不改也能在本机先跑起来）
+#   2. docker compose up -d --build
+#   3. 打开 http://127.0.0.1:8080/ 进入审核台（右上角切换审核员身份）
+# 说明：
+#   - MySQL 首次初始化（数据卷为空）时自动执行 src/main/resources/db/schema.sql 与 data.sql；
+#   - 业务数据保存在命名卷 reviewdesk-mysql-data 中，容器重启 / 重建不丢；
+#   - 需要彻底清空演示数据时：docker compose down -v（会删除数据卷，慎用）。
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: reviewdesk-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-review_desk}
+      MYSQL_USER: ${MYSQL_USER:-review_desk}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-review_desk_pwd}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_pwd_change_me}
+      TZ: Asia/Shanghai
+    ports:
+      # 仅本机可连，便于用 Navicat / mysql CLI 查看数据；不需要可注释掉
+      - "127.0.0.1:${MYSQL_HOST_PORT:-13306}:3306"
+    volumes:
+      - reviewdesk-mysql-data:/var/lib/mysql
+      - ./src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./src/main/resources/db/data.sql:/docker-entrypoint-initdb.d/02-data.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  review-desk:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: reviewdesk-app
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: mysql
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DB: ${MYSQL_DATABASE:-review_desk}
+      MYSQL_USER: ${MYSQL_USER:-review_desk}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-review_desk_pwd}
+      MODERATION_INTERNAL_TOKEN: ${MODERATION_INTERNAL_TOKEN:-campus-circle-internal-dev}
+      MODERATION_DEMO_LOGIN_ENABLED: ${MODERATION_DEMO_LOGIN_ENABLED:-true}
+      MODERATION_AI_TIMEOUT_MS: ${MODERATION_AI_TIMEOUT_MS:-800}
+      # 初审引擎：lexicon（默认）/ llm / auto；使用大模型时再填下面三项
+      MODERATION_AI_PROVIDER: ${MODERATION_AI_PROVIDER:-lexicon}
+      MODERATION_AI_LLM_BASE_URL: ${MODERATION_AI_LLM_BASE_URL:-}
+      MODERATION_AI_LLM_API_KEY: ${MODERATION_AI_LLM_API_KEY:-}
+      MODERATION_AI_LLM_MODEL: ${MODERATION_AI_LLM_MODEL:-deepseek-chat}
+      # 主系统接收审核结论事件的 webhook 地址；留空 = 仅打印日志模拟投递
+      MODERATION_OUTBOX_WEBHOOK_URL: ${MODERATION_OUTBOX_WEBHOOK_URL:-}
+      MODERATION_OUTBOX_WEBHOOK_TOKEN: ${MODERATION_OUTBOX_WEBHOOK_TOKEN:-}
+      TZ: Asia/Shanghai
+      JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx512m}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+
+volumes:
+  reviewdesk-mysql-data:
+    name: reviewdesk-mysql-data

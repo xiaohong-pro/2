@@ -1,0 +1,768 @@
+openapi: 3.1.0
+info:
+  title: 校园圈 Portal API
+  version: 1.0.0
+  description: |
+    Portal 阶段 1–4 的公开契约。成功响应为 `{ data, meta }`，失败响应为 `{ error }`。
+    除登录外均需 `portal_session` Cookie。所有写请求均需同源 `Origin`；登录以外的写请求还需
+    `X-CSRF-Token`，其值来自登录或 session 响应。会话 Cookie 为 HttpOnly、SameSite=Lax，HTTPS 下带 Secure。
+servers:
+  - url: /
+security:
+  - sessionCookie: []
+tags:
+  - { name: Auth, description: 认证和会话 }
+  - { name: Account, description: 账号生命周期 }
+  - { name: Feed, description: 动态、评论和互动 }
+  - { name: Rankings, description: 热榜与话题 }
+paths:
+  /api/portal/auth/login:
+    post:
+      tags: [Auth]
+      summary: 学号密码登录
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [studentNo, password]
+              properties:
+                studentNo: { type: string, pattern: '^\d{8,12}$' }
+                password: { type: string, minLength: 1, maxLength: 128, format: password }
+      responses:
+        '200':
+          description: 登录成功；同时设置会话和 CSRF Cookie
+          headers:
+            Set-Cookie: { schema: { type: string }, description: portal_session 与 portal_csrf }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/SessionData' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/portal/auth/session:
+    get:
+      tags: [Auth]
+      summary: 获取当前用户、权限、CSRF 与注销状态
+      responses:
+        '200':
+          description: 当前会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/SessionData' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/portal/auth/logout:
+    post:
+      tags: [Auth]
+      summary: 撤销当前会话
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200':
+          description: 已退出并清除 Cookie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericSuccess' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/portal/auth/password:
+    post:
+      tags: [Auth]
+      summary: 验证原密码并修改密码，撤销其他会话
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, minLength: 8, maxLength: 128, format: password, description: 必须同时含字母和数字 }
+      responses:
+        '200':
+          description: 修改成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericSuccess' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/portal/auth/sessions:
+    get:
+      tags: [Auth]
+      summary: 查看当前账号的活跃会话
+      responses:
+        '200':
+          description: 活跃会话列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/portal/auth/sessions/{id}:
+    delete:
+      tags: [Auth]
+      summary: 撤销自己的指定会话
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Origin' }
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '200':
+          description: 撤销成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericSuccess' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/portal/account/deletion:
+    post:
+      tags: [Account]
+      summary: 验证密码并进入七天注销冷静期
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, confirmation]
+              properties:
+                password: { type: string, format: password }
+                confirmation: { type: string, const: DELETE }
+      responses:
+        '200':
+          description: 注销申请已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeletionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Account]
+      summary: 在冷静期内撤销注销
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200':
+          description: 注销已撤销
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeletionResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/portal/home:
+    get:
+      tags: [Account]
+      summary: 按当前角色聚合主页
+      description: 学生返回 student 区域，管理人员返回 moderator 区域，领导返回 leader 区域；热榜可独立降级。
+      responses:
+        '200':
+          description: 角色主页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Home' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/portal/posts:
+    get:
+      tags: [Feed]
+      summary: 游标信息流
+      parameters:
+        - { name: sort, in: query, schema: { type: string, enum: [new, hot], default: new } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string }, description: 与 sort、筛选、评分快照和快照时间绑定；热门快照过期返回 409 }
+        - { name: zone, in: query, schema: { $ref: '#/components/schemas/Zone' } }
+        - { name: topic, in: query, schema: { type: string, maxLength: 40 } }
+        - { name: window, in: query, schema: { type: string, enum: [30m, 24h, 7d] } }
+      responses:
+        '200':
+          description: 动态列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    post:
+      tags: [Feed]
+      summary: 审核并发布动态
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { $ref: '#/components/parameters/Csrf' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostInput' }
+      responses:
+        '201':
+          description: 自动发布
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostResponse' }
+        '202':
+          description: 已进入人工审核
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Blocked' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/portal/posts/{id}:
+    parameters: [{ $ref: '#/components/parameters/PostId' }]
+    get:
+      tags: [Feed]
+      summary: 查看公开动态或自己的审核中动态
+      responses:
+        '200':
+          description: 动态详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Feed]
+      summary: 作者编辑动态并重新进入人工审核
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                content: { type: string, minLength: 1, maxLength: 1000 }
+                zone: { $ref: '#/components/schemas/Zone' }
+                anonymous: { type: boolean }
+      responses:
+        '202':
+          description: 已更新并等待审核
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Blocked' }
+    delete:
+      tags: [Feed]
+      summary: 作者或授权管理角色软删除动态
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200':
+          description: 已软删除
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericSuccess' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/portal/posts/{id}/like:
+    parameters: [{ $ref: '#/components/parameters/PostId' }]
+    put:
+      tags: [Feed]
+      summary: 设置点赞状态为已点赞，可重复调用
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200':
+          description: 当前点赞状态与计数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LikeResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Feed]
+      summary: 设置点赞状态为未点赞，可重复调用
+      parameters: [{ $ref: '#/components/parameters/Origin' }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200':
+          description: 当前点赞状态与计数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LikeResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/portal/posts/{id}/comments:
+    parameters: [{ $ref: '#/components/parameters/PostId' }]
+    get:
+      tags: [Feed]
+      summary: 查看公开评论
+      parameters: [{ name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }]
+      responses:
+        '200':
+          description: 评论列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommentListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Feed]
+      summary: 审核并发布一级评论
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { $ref: '#/components/parameters/Csrf' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        '201':
+          description: 评论已公开
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommentResponse' }
+        '202':
+          description: 评论等待审核
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommentResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Blocked' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/portal/posts/{id}/share:
+    post:
+      tags: [Feed]
+      summary: 分享计数并返回 Portal 深链
+      parameters:
+        - { $ref: '#/components/parameters/PostId' }
+        - { $ref: '#/components/parameters/Origin' }
+        - { $ref: '#/components/parameters/Csrf' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, maxProperties: 0 }
+      responses:
+        '200':
+          description: 分享计数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/portal/reports:
+    post:
+      tags: [Feed]
+      summary: 举报公开动态或评论，同一用户同一对象仅一次
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { $ref: '#/components/parameters/Csrf' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [targetType, targetId, reason]
+              properties:
+                targetType: { type: string, enum: [post, comment] }
+                targetId: { type: integer, minimum: 1 }
+                reason: { type: string, enum: [spam, abuse, privacy, other] }
+                details: { type: string, maxLength: 500, default: '' }
+      responses:
+        '201':
+          description: 举报已进入待办
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericSuccess' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/portal/rankings:
+    get:
+      tags: [Rankings]
+      summary: 统一口径的话题、区块与热帖榜
+      description: 缓存 60 秒；重建失败有过期缓存时返回 200 且 meta.stale=true，无缓存时返回 503。
+      parameters: [{ name: window, in: query, schema: { type: string, enum: [30m, 24h, 7d], default: 24h } }]
+      responses:
+        '200':
+          description: 热榜快照
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RankingResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/portal/topics/{word}/posts:
+    get:
+      tags: [Rankings]
+      summary: 话题下钻，按热度和游标返回动态
+      parameters:
+        - { name: word, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 40 } }
+        - { name: window, in: query, description: 省略表示全部时间, schema: { type: string, enum: [30m, 24h, 7d] } }
+        - { name: sort, in: query, schema: { type: string, enum: [new, hot], default: hot } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: 话题动态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+components:
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: portal_session }
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      schema: { type: string, format: uri }
+      description: 必须与请求的 scheme 和 host 同源
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string, minLength: 32 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, pattern: '^[A-Za-z0-9._:-]{8,128}$' }
+    PostId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+  responses:
+    BadRequest: { description: 参数错误, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    Unauthorized: { description: 未登录、凭据无效或会话过期, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    Forbidden: { description: 越权、强制改密、Origin 或 CSRF 拒绝, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    NotFound: { description: 资源不存在或不可见, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    Conflict: { description: 状态冲突或幂等键冲突, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    Blocked: { description: 审核引擎 block，未写入内容, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    RateLimited:
+      description: 限流或登录锁定
+      headers: { Retry-After: { required: true, schema: { type: integer, minimum: 1 } } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
+    Unavailable: { description: 依赖不可用且没有可降级缓存, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+  schemas:
+    Role: { type: string, enum: [student, moderator, leader] }
+    Zone: { type: string, enum: [宿舍区, 教学楼 A, 图书馆, 第三食堂, 操场] }
+    User:
+      type: object
+      required: [id, studentNo, name, role, status, mustChangePassword, createdAt]
+      properties:
+        id: { type: integer }
+        studentNo: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        status: { type: string, enum: [active, deletion_pending, deleted] }
+        mustChangePassword: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    NavigationItem:
+      type: object
+      required: [id, label, href, permission]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        href: { type: string }
+        permission: { type: string }
+    SessionData:
+      type: object
+      required: [user, permissions, navigation, csrfToken, deletion]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        permissions: { type: array, items: { type: string } }
+        navigation: { type: array, items: { $ref: '#/components/schemas/NavigationItem' } }
+        csrfToken: { type: string }
+        deletion: { oneOf: [{ $ref: '#/components/schemas/Deletion' }, { type: 'null' }] }
+    Session:
+      type: object
+      required: [id, device, ipHash, createdAt, lastSeenAt, idleExpiresAt, absoluteExpiresAt, current]
+      properties:
+        id: { type: string, format: uuid }
+        device: { type: string }
+        ipHash: { type: string, description: 不可逆摘要，不是原始 IP }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        idleExpiresAt: { type: string, format: date-time }
+        absoluteExpiresAt: { type: string, format: date-time }
+        current: { type: boolean }
+    Deletion:
+      type: object
+      required: [status, requestedAt, executeAt, cancelledAt, executedAt]
+      properties:
+        status: { type: string, enum: [pending, cancelled, completed] }
+        requestedAt: { type: string, format: date-time }
+        executeAt: { type: string, format: date-time }
+        cancelledAt: { oneOf: [{ type: string, format: date-time }, { type: 'null' }] }
+        executedAt: { oneOf: [{ type: string, format: date-time }, { type: 'null' }] }
+    PostInput:
+      type: object
+      additionalProperties: false
+      required: [content, zone, anonymous]
+      properties:
+        content: { type: string, minLength: 1, maxLength: 1000 }
+        zone: { $ref: '#/components/schemas/Zone' }
+        anonymous: { type: boolean }
+    Post:
+      type: object
+      required: [id, content, zone, anonymous, status, likeCount, commentCount, shareCount, createdAt, updatedAt, shareUrl, liked, mine, author]
+      properties:
+        id: { type: integer }
+        content: { type: string }
+        zone: { $ref: '#/components/schemas/Zone' }
+        anonymous: { type: boolean }
+        status: { type: string, enum: [pending, published, rejected, deleted] }
+        likeCount: { type: integer, minimum: 0 }
+        commentCount: { type: integer, minimum: 0 }
+        shareCount: { type: integer, minimum: 0 }
+        riskLevel: { type: string, enum: [none, low, medium, high] }
+        reviewReason: { type: string, description: 仅作者可见 }
+        emotion: { type: string, enum: [positive, neutral, negative] }
+        emotionSource: { type: string, enum: [cpp, ai] }
+        ai: { oneOf: [{ type: object }, { type: 'null' }] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        shareUrl: { type: string }
+        liked: { type: boolean }
+        mine: { type: boolean }
+        author:
+          type: object
+          required: [name, color]
+          properties: { name: { type: string }, color: { type: string } }
+    Comment:
+      type: object
+      required: [id, postId, content, status, reviewReason, createdAt, mine, author]
+      properties:
+        id: { type: integer }
+        postId: { type: integer }
+        content: { type: string }
+        status: { type: string, enum: [pending, published, rejected] }
+        reviewReason: { type: string }
+        createdAt: { type: string, format: date-time }
+        mine: { type: boolean }
+        author: { type: object, properties: { name: { type: string } } }
+    Meta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string, pattern: '^req_' }
+        hasMore: { type: boolean }
+        nextCursor: { oneOf: [{ type: string }, { type: 'null' }] }
+        cached: { type: boolean }
+        stale: { type: boolean }
+        cacheAgeMs: { type: integer, minimum: 0 }
+        idempotentReplay: { type: boolean }
+      additionalProperties: true
+    SuccessEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {}
+        meta: { $ref: '#/components/schemas/Meta' }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId, details]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+            details: { type: array, items: {} }
+    GenericSuccess: { $ref: '#/components/schemas/SuccessEnvelope' }
+    DeletionResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                deletion: { $ref: '#/components/schemas/Deletion' }
+    PostResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                post: { $ref: '#/components/schemas/Post' }
+                moderation: { type: object }
+    PostListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/Post' } }
+    CommentResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                comment: { $ref: '#/components/schemas/Comment' }
+                moderation: { type: object }
+    CommentListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/Comment' } }
+    LikeResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                liked: { type: boolean }
+                changed: { type: boolean }
+                likeCount: { type: integer, minimum: 0 }
+    ShareResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                shareCount: { type: integer, minimum: 0 }
+                shareUrl: { type: string }
+    Home:
+      type: object
+      required: [user, permissions, navigation, latest, ranking]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        permissions: { type: array, items: { type: string } }
+        navigation: { type: array, items: { $ref: '#/components/schemas/NavigationItem' } }
+        latest: { type: array, items: { $ref: '#/components/schemas/Post' } }
+        ranking:
+          type: object
+          required: [available, items, stale]
+          properties:
+            available: { type: boolean }
+            stale: { type: boolean }
+            generatedAt: { type: string, format: date-time }
+            items: { type: array, items: { type: object } }
+        student: { type: object, description: 我的动态、获赞、评论、审核中与审核结果 }
+        moderator: { type: object, description: 待审动态、待审评论、今日处理量与举报待办 }
+        leader: { type: object, description: 今日动态、互动量、负面占比、风险预警与区块热度 }
+    RankingResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [window, generatedAt, totals, topics, zones, hotPosts]
+              properties:
+                window: { type: string, enum: [30m, 24h, 7d] }
+                generatedAt: { type: string, format: date-time }
+                totals: { type: object }
+                topics:
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: object
+                    properties:
+                      word: { type: string }
+                      posts: { type: integer }
+                      interactions: { type: integer }
+                      negative: { type: integer }
+                      negativeRatio: { type: number }
+                      heat: { type: number }
+                      lastAt: { oneOf: [{ type: string, format: date-time }, { type: 'null' }] }
+                      topPost: { oneOf: [{ type: object }, { type: 'null' }] }
+                zones: { type: array, items: { type: object } }
+                hotPosts: { type: array, maxItems: 10, items: { type: object } }

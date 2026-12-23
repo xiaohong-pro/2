@@ -1,2 +1,44 @@
-# 默认审阅人：仓库管理员，组员加入后按模块补充
+# 模块负责人：改动对应路径的 PR 必须由该模块负责人审批（已开启「必须 Code Owner 审批」）
+# 规则自上而下匹配，后出现的规则覆盖先出现的；未显式列出的路径默认归仓库管理员
+
 * @muneshu
+
+# 数字孪生（沙盘、时间轴、预警、推演）
+/campus-circle/src/twin.js @muneshu
+/campus-circle/public/twin.js @muneshu
+/campus-circle/public/twin.html @muneshu
+
+# 信息流与登录（含 HTTP 入口、鉴权、建表、统一控制台壳）
+/campus-circle/server.js @3127181167
+/campus-circle/src/api.js @3127181167
+/campus-circle/src/auth.js @3127181167
+/campus-circle/src/db.js @3127181167
+/campus-circle/public/index.html @3127181167
+/campus-circle/public/app.js @3127181167
+/campus-circle/public/router.js @3127181167
+/campus-circle/public/style.css @3127181167
+
+# 舆情看板与热榜（统计、话题聚合、缓存）
+/campus-circle/src/rankings.js @xiaohong-pro
+/campus-circle/public/rankings.js @xiaohong-pro
+/campus-circle/public/rankings.html @xiaohong-pro
+/campus-circle/public/analytics.js @xiaohong-pro
+/campus-circle/public/analytics.html @xiaohong-pro
+
+# 审核台与规则引擎（敏感词、SimHash、风险分级、规则热重载）
+/campus-circle/engine/ @257-chain
+/campus-circle/src/rules.js @257-chain
+/campus-circle/src/engine.js @257-chain
+/campus-circle/public/admin.js @257-chain
+/campus-circle/public/admin.html @257-chain
+
+# AI 语义与本地知识库（情绪修正、反讽、BM25、LLM 接入）
+/campus-circle/ai/ @Larryiiz
+/campus-circle/src/ai.js @Larryiiz
+/campus-circle/public/kb.js @Larryiiz
+
+# 文档、设计与仓库配置
+/docs/ @muneshu
+/软件设计/ @muneshu
+/.github/ @muneshu
+/README.md @muneshu

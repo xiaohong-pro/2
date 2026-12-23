@@ -1,0 +1,26 @@
+# 单机持久化模式：使用 H2 文件库（免安装 MySQL，重启后数据不丢失）
+# 启动：java -jar target/review-desk.jar --spring.profiles.active=file
+# 数据文件默认位于启动目录下的 ./data/reviewdesk.mv.db（首次启动自动建表并灌入种子数据）。
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/reviewdesk;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;AUTO_SERVER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      # 每次启动都执行；表用 IF NOT EXISTS，种子数据重复插入的报错被忽略，已有数据保持不变
+      mode: always
+      continue-on-error: true
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/data.sql
+      encoding: UTF-8
+
+moderation:
+  # 演示提示在文件库模式下仍然保留，交付答辩时可关闭
+  demo-hint: true
+
+logging:
+  level:
+    root: INFO
+    com.campus.circle.moderation: INFO

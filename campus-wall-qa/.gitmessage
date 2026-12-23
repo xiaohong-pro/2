@@ -1,0 +1,12 @@
+
+# <type>(<scope>): <subject>  —— 最多 72 字符，不加句号
+#
+# type: feat | fix | docs | style | refactor | perf | test | build | ci | chore | revert
+# scope: 取模块名或图册编号，如 qa-service / pipeline / retrieval / gate / standard
+#
+# 空行后写正文：说明「为什么改」与「影响范围」，并关联需求或工作项编号。
+# 示例：
+#   feat(pipeline): 补齐 P3.4 Prompt 截断与历史上下文拼接
+#
+#   对应需求分析报告 V1.3 §3.4、设计图册 P3.4 / F9。
+#   影响：PromptAssembler.build()，向后兼容。

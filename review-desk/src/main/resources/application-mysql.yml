@@ -1,0 +1,21 @@
+# 生产配置：MySQL 8（先执行 db/schema.sql 与 db/data.sql，并替换全部口令/令牌）
+spring:
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DB:review_desk}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${MYSQL_USER:review_desk}
+    password: ${MYSQL_PASSWORD:change-me}
+  sql:
+    init:
+      mode: never
+
+moderation:
+  internal-token: ${MODERATION_INTERNAL_TOKEN:change-me-in-production}
+  demo-login-enabled: ${MODERATION_DEMO_LOGIN_ENABLED:true}
+  ai:
+    timeout-ms: ${MODERATION_AI_TIMEOUT_MS:800}
+
+logging:
+  level:
+    root: WARN
+    com.campus.circle.moderation: INFO

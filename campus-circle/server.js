@@ -8,6 +8,8 @@ import { startEngine, engineStatus, analyzeEmotion } from './src/engine.js';
 import { startAiService, aiStatus, analyzeSemanticsBatch } from './src/ai.js';
 import { refreshRankings } from './src/rankings.js';
 import { db } from './src/db.js';
+import { handlePortalApi } from './src/modules/portal/routes.js';
+import { startPortalJobs } from './src/modules/portal/jobs/lifecycle.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = resolve(join(root, 'public'));
@@ -25,6 +27,11 @@ const MIME = {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
+  if (url.pathname.startsWith('/api/portal/')) {
+    await handlePortalApi(req, res, url);
+    return;
+  }
 
   if (url.pathname.startsWith('/api/')) {
     try {
@@ -58,6 +65,7 @@ async function serveStatic(req, res, url) {
     return;
   }
   if (pathname === '/') pathname = '/index.html';
+  if (pathname === '/portal' || pathname === '/portal/') pathname = '/portal/index.html';
 
   const filePath = resolve(publicDir, `.${pathname}`);
   if (!filePath.startsWith(publicDir + sep)) {
@@ -162,7 +170,18 @@ await backfillSemantics();
 
 const RANK_REFRESH_MS = 60_000;
 await refreshRankings();
-setInterval(refreshRankings, RANK_REFRESH_MS);
+let legacyRankingRefreshing = false;
+const legacyRankingTimer = setInterval(async () => {
+  if (legacyRankingRefreshing) return;
+  legacyRankingRefreshing = true;
+  try {
+    await refreshRankings();
+  } finally {
+    legacyRankingRefreshing = false;
+  }
+}, RANK_REFRESH_MS);
+legacyRankingTimer.unref();
+startPortalJobs();
 
 server.listen(PORT, () => {
   console.log(`校园圈控制台：http://localhost:${PORT}/`);

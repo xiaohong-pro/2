@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "description": "质量门禁 G4 覆盖矩阵：必需条目与用例映射，供 tools/gate.ps1 校验",
+  "baseline": {
+    "minCases": 24,
+    "passRate": 100,
+    "styleP0": 0,
+    "styleP1": 0,
+    "matrixCoverage": 100,
+    "lineCoverage": 60
+  },
+  "required": [
+    { "id": "R1", "desc": "判定表 R1 令牌失效 → 已拒绝（REJECTED）", "cases": ["TC-R1"] },
+    { "id": "R2", "desc": "判定表 R2 语义缓存命中 → 直接复用（COMPLETED）", "cases": ["TC-R2"] },
+    { "id": "R3", "desc": "判定表 R3 标准路径：检索 → 组装 → 生成 → 审核 → 引用（COMPLETED）", "cases": ["TC-R3"] },
+    { "id": "R4", "desc": "判定表 R4 候选不足 → 兜底并沉淀未解决（FALLBACK）", "cases": ["TC-R4"] },
+    { "id": "R5", "desc": "判定表 R5 非事实类意图不标注帖子出处", "cases": ["TC-R5"] },
+    { "id": "R6", "desc": "审核不通过 → 已拦截（BLOCKED）", "cases": ["TC-R6"] },
+    { "id": "R7", "desc": "模型异常 → 已失败（FAILED），重试可恢复", "cases": ["TC-R7", "TC-RETRY"] },
+    { "id": "P1", "desc": "P1 身份与会话管理：加载 / 创建会话", "cases": ["TC-P1"] },
+    { "id": "P2", "desc": "P2 问题受理：参数校验", "cases": ["TC-P2"] },
+    { "id": "P3.1", "desc": "P3.1 意图识别与问题改写：问题规范化", "cases": ["TC-P3"] },
+    { "id": "P3.3", "desc": "P3.3/P3.4 混合检索：doc_id 去重、加权重排、Top-K 截断", "cases": ["TC-RETR"] },
+    { "id": "P3.4", "desc": "P3.4 Prompt 组装：模板、知识片段、历史、问题", "cases": ["TC-PROMPT"] },
+    { "id": "P3.6", "desc": "P3.6 引用标注与响应组装：截断 ≤ 2000 字", "cases": ["TC-RESP"] },
+    { "id": "P4", "desc": "P4 知识检索与索引：索引版本产出", "cases": ["TC-P4"] },
+    { "id": "P5", "desc": "P5 反馈处理：归档", "cases": ["TC-P5"] },
+    { "id": "P6", "desc": "P6 运营管理：规则热更新、未解决处理、统计", "cases": ["TC-P6"] },
+    { "id": "SC2", "desc": "SC 模块 2 请求分类调度：4 条事务支路", "cases": ["TC-SC2"] },
+    { "id": "C2", "desc": "条件桩 C2 语义缓存：键构造、写入、失效", "cases": ["TC-CACHE"] },
+    { "id": "COMP", "desc": "组合根基线冒烟：真实装配 → 兜底链路可运行", "cases": ["TC-COMP"] }
+  ]
+}

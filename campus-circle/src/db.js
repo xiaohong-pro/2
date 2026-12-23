@@ -1,13 +1,17 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migratePortalSchema } from './modules/portal/schema.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = join(root, 'data');
-mkdirSync(dataDir, { recursive: true });
+export const DB_PATH = process.env.PORTAL_DB_PATH
+  ? resolve(process.env.PORTAL_DB_PATH)
+  : join(dataDir, 'campus.db');
+mkdirSync(dirname(DB_PATH), { recursive: true });
 
-export const db = new DatabaseSync(join(dataDir, 'campus.db'));
+export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
@@ -89,6 +93,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_comments_status ON comments(status);
 `);
+
+migratePortalSchema(db);
 
 export const ZONES = ['宿舍区', '教学楼 A', '图书馆', '第三食堂', '操场'];
 

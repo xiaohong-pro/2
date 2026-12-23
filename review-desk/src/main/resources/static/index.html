@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>审核台 · ReviewDesk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23167a5b'/%3E%3Cpath d='M18 33l10 10 18-22' fill='none' stroke='%23fff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true">审</span>
+        <div class="brand__text">
+          <strong>审核台</strong>
+          <span>ReviewDesk · 内容审核与申诉复核</span>
+        </div>
+      </div>
+      <div class="topbar__right">
+        <label class="identity" for="identitySelect">
+          <span class="identity__label">当前身份</span>
+          <select id="identitySelect" class="select select--identity" aria-label="切换审核员身份"></select>
+        </label>
+        <span class="rolechip" id="identityRole">—</span>
+        <button type="button" class="btn btn--ghost btn--sm" id="refreshBtn">刷新</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>内容审核工作台</h1>
+        <p>任务接入 → AI 初审（词典引擎 / OpenAI 兼容大模型双引擎，800ms 超时降级转人工）→ 人工复审 → 批量处置与撤销 → 申诉复核 → 审计哈希链</p>
+      </div>
+      <div class="hero__hint" id="modeHint">数据存储：加载中…</div>
+    </section>
+
+    <section class="stats" id="stats" aria-label="审核台统计"></section>
+
+    <nav class="tabs" id="tabs" role="tablist" aria-label="审核台分区">
+      <button type="button" class="tab" role="tab" data-tab="queue">待审队列</button>
+      <button type="button" class="tab" role="tab" data-tab="dashboard">数据看板</button>
+      <button type="button" class="tab" role="tab" data-tab="appeals">申诉复核</button>
+      <button type="button" class="tab" role="tab" data-tab="audit">审计日志</button>
+      <button type="button" class="tab" role="tab" data-tab="rules">规则库</button>
+      <button type="button" class="tab" role="tab" data-tab="models">模型版本</button>
+      <button type="button" class="tab" role="tab" data-tab="intake">送审接入</button>
+    </nav>
+
+    <section class="panel" id="panel" aria-live="polite"></section>
+  </main>
+
+  <div class="drawer" id="drawer" hidden>
+    <div class="drawer__backdrop" data-drawer-close></div>
+    <aside class="drawer__panel" id="drawerPanel" role="dialog" aria-modal="true" aria-label="任务详情"></aside>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+server:
+  port: 8080
+  error:
+    include-message: always
+
+spring:
+  application:
+    name: review-desk
+  # 默认使用 H2 内存库（MySQL 兼容模式），启动即用、无需安装数据库
+  datasource:
+    url: jdbc:h2:mem:reviewdesk-${random.uuid};MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: embedded
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/data.sql
+      encoding: UTF-8
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+  mvc:
+    problemdetails:
+      enabled: false
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input
+
+moderation:
+  # 接入层内部调用令牌（主系统推送审核任务时放在 X-Internal-Token 头）；生产环境请改环境变量
+  internal-token: campus-circle-internal-dev
+  # AI 初审引擎：lexicon（内置词典+规则，离线可用）/ llm（OpenAI 兼容大模型）/ auto（优先 LLM，失败自动回退词典）
+  ai:
+    provider: ${MODERATION_AI_PROVIDER:lexicon}
+    # 同步调用模型网关的超时（毫秒）：文本 300ms 指标要求、图文 1.5s、视频 8s，由调用策略给出
+    timeout-ms: ${MODERATION_AI_TIMEOUT_MS:800}
+    # 置为 true 时模拟模型网关超时，演示降级转人工（PR 基线验证用）
+    simulate-timeout: false
+    # 低于该置信度一律转人工（对应数据字典 3.2：confidence < 0.6 强制转人工）
+    min-confidence: 0.60
+    # 真实大模型接入（provider=llm 或 auto 时生效）：任意 OpenAI 兼容 /chat/completions 接口
+    llm:
+      base-url: ${MODERATION_AI_LLM_BASE_URL:}
+      api-key: ${MODERATION_AI_LLM_API_KEY:}
+      model: ${MODERATION_AI_LLM_MODEL:deepseek-chat}
+  sla:
+    # 各风险等级的处置截止时限（分钟）
+    p0-minutes: 30
+    p1-minutes: 120
+    p2-minutes: 240
+    p3-minutes: 720
+  scheduler:
+    enabled: true
+    # 归档/申诉超时巡检间隔（毫秒）
+    lifecycle-interval-ms: 300000
+  outbox:
+    # outbox 中继扫描间隔（毫秒）
+    relay-interval-ms: 15000
+    # 主系统接收审核事件的 webhook 地址；留空则仅打印结构化日志模拟投递
+    webhook-url: ""
+    # 非空时随 webhook 请求带 X-Webhook-Token 头，供主系统校验来源
+    webhook-token: ""
+  cors:
+    # 允许跨域的前端来源（支持通配符，如 http://localhost:5173）；空列表 = 不开启跨域
+    allowed-origin-patterns: []
+  # 是否在启动时打印演示用的说明
+  demo-hint: true
+  # 内嵌审核工作台是否展示种子账号列表供切换身份（接入统一身份认证后置为 false）
+  demo-login-enabled: true
+
+logging:
+  level:
+    root: INFO
+    com.campus.circle.moderation: INFO
