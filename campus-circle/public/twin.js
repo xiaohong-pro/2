@@ -3,7 +3,7 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const BASE_VIEW = { x: 150, y: 10, w: 610, h: 600 };
-  const MIN_VIEW_W = 210;
+  const MIN_VIEW_W = 100;
   const MAX_VIEW_W = 610;
   const AMAP_SCRIPT_ID = 'campus-twin-amap-script';
   const LS_KEY = 'campusTwin.amapKey';
@@ -276,6 +276,7 @@
           <div class="tw-amap-mask" id="twAmapMask" hidden></div>
         </div>
         <div class="tw-ctrl" id="twZoomCtrl">
+          <button type="button" id="twZoomLocate" aria-label="定位选中楼栋并放大" title="定位选中楼栋并放大">⌖</button>
           <button type="button" id="twZoomIn" aria-label="放大">+</button>
           <button type="button" id="twZoomOut" aria-label="缩小">−</button>
           <button type="button" id="twZoomReset" aria-label="复位视角">⟳</button>
@@ -330,6 +331,7 @@
       </dl>
       <div class="tw-actions">
         <button class="btn btn--primary btn--sm" id="twProjBtn" type="button">态势推演</button>
+        <button class="btn btn--ghost btn--sm" id="twLocateBtn" type="button">沙盘定位</button>
         <button class="btn btn--ghost btn--sm" id="twPostsBtn" type="button">查看楼栋动态</button>
       </div>
       <p class="tw-replayhint" id="twReplayHint" hidden>回放模式展示该时间片的聚合数据，切换回实时后可查看动态明细与态势推演。</p>
@@ -731,7 +733,7 @@
         return;
       }
       const group = event.target.closest('[data-zone]');
-      if (group) selectZone(group.dataset.zone);
+      if (group) selectZone(group.dataset.zone, { focusMap: false, revealMap: false });
     });
     layer.addEventListener('mouseover', (event) => {
       const group = event.target.closest('[data-zone]');
@@ -824,13 +826,15 @@
     layer.replaceChildren();
     if (!isLive() || !state.overview) return;
     const sent = state.layer === 'sent';
+    const zoom = BASE_VIEW.w / state.camera.w;
+    const dotScale = clamp(1.25 / Math.max(zoom, 1), 0.28, 1);
     for (const zone of state.overview.zones) {
       if (!zone.points || !zone.points.length) continue;
       const bbox = zone.bbox;
       for (const point of zone.points) {
         const cx = bbox.minX + point.localX * (bbox.maxX - bbox.minX);
         const cy = bbox.minY + point.localY * (bbox.maxY - bbox.minY);
-        const radius = Math.min(8, (2 + Math.log2((point.count || 1) + 1) * 0.95) * (sent ? 1.3 : 0.85));
+        const radius = Math.min(8, (2 + Math.log2((point.count || 1) + 1) * 0.95) * (sent ? 1.3 : 0.85)) * dotScale;
         layer.append(
           svgEl('circle', {
             cx: cx.toFixed(1),
@@ -882,12 +886,16 @@
     layer.replaceChildren();
     const sent = state.layer === 'sent';
     const zoom = BASE_VIEW.w / state.camera.w;
+    const labelScale = clamp(1.25 / Math.max(zoom, 1), 0.25, 1);
     const viewMap = new Map(state.overview.zones.map((zone) => [zone.id, zoneView(zone)]));
     const items = pickLabelZones(viewMap, zoom > 1.6 ? 9 : 5);
     for (const { zone, view } of items) {
       const cx = zone.center.x;
       const cy = zone.center.y;
-      const group = svgEl('g', { class: 'tw-label' });
+      const group = svgEl('g', {
+        class: 'tw-label',
+        transform: labelScale < 0.999 ? `translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${labelScale.toFixed(3)}) translate(${(-cx).toFixed(1)} ${(-cy).toFixed(1)})` : ''
+      });
       const width = zone.bbox.maxX - zone.bbox.minX;
       const name = svgEl(
         'text',
@@ -1002,7 +1010,79 @@
   function resetCamera() {
     state.camera = { ...BASE_VIEW };
     applyCamera();
-    if (state.overview && state.mapMode === 'svg') renderLabels();
+    if (state.overview && state.mapMode === 'svg') {
+      renderDots();
+      renderLabels();
+    }
+  }
+
+  function zoneFocusCamera(zone) {
+    const bbox = zone.bbox || {
+      minX: zone.center.x - 24,
+      maxX: zone.center.x + 24,
+      minY: zone.center.y - 24,
+      maxY: zone.center.y + 24
+    };
+    const cx = (bbox.minX + bbox.maxX) / 2;
+    const cy = (bbox.minY + bbox.maxY) / 2;
+    const bw = Math.max(bbox.maxX - bbox.minX, 12);
+    const bh = Math.max(bbox.maxY - bbox.minY, 12);
+    const ratio = BASE_VIEW.h / BASE_VIEW.w;
+    const nextW = clamp(Math.max(bw * 2.8, (bh * 2.8) / ratio, 115), MIN_VIEW_W, BASE_VIEW.w);
+    const nextH = nextW * ratio;
+    return {
+      x: clamp(cx - nextW / 2, BASE_VIEW.x, BASE_VIEW.x + BASE_VIEW.w - nextW),
+      y: clamp(cy - nextH / 2, BASE_VIEW.y, BASE_VIEW.y + BASE_VIEW.h - nextH),
+      w: nextW,
+      h: nextH
+    };
+  }
+
+  function focusAmapZone(zone) {
+    const map = state.amap?.map;
+    if (!state.amap?.ready || !map || !zone?.geoPolygon?.length) return false;
+    const lngs = zone.geoPolygon.map((point) => point[0]);
+    const lats = zone.geoPolygon.map((point) => point[1]);
+    const center = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
+    try {
+      map.setZoomAndCenter(18.2, center);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function revealMapIfNeeded() {
+    const box = $('#twMapBox');
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!viewportH) return;
+    const fullyVisible = rect.top >= 72 && rect.top + Math.min(rect.height, viewportH * 0.88) <= viewportH;
+    if (!fullyVisible) box.scrollIntoView({ block: 'center', behavior: 'auto' });
+  }
+
+  function focusCameraOnZone(zone, options = {}) {
+    if (!zone) return false;
+    if (state.mapMode === 'svg' && state.overview) {
+      state.camera = zoneFocusCamera(zone);
+      applyCamera();
+      renderLabels();
+    } else {
+      focusAmapZone(zone);
+    }
+    if (options.reveal) revealMapIfNeeded();
+    return true;
+  }
+
+  function locateSelectedZone() {
+    const zone = findZone(state.zoneId);
+    if (!zone) {
+      toast('请先在左侧排行或地图上选择一栋楼');
+      return;
+    }
+    focusCameraOnZone(zone, { reveal: true });
+    toast(`已定位并放大：${zone.name}`);
   }
 
   function bindSvgCamera() {
@@ -1022,12 +1102,17 @@
     svg.addEventListener('pointermove', (event) => {
       if (!dragState || event.pointerId !== dragState.pointerId) return;
       const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
       const dx = event.clientX - dragState.startX;
       const dy = event.clientY - dragState.startY;
       if (!dragState.moved && Math.hypot(dx, dy) > 4) {
         dragState.moved = true;
         dragState.captured = true;
-        svg.setPointerCapture(event.pointerId);
+        try {
+          svg.setPointerCapture(event.pointerId);
+        } catch {
+          dragState.captured = false;
+        }
         svg.classList.add('is-dragging');
       }
       if (!dragState.moved) return;
@@ -1037,8 +1122,14 @@
       applyCamera();
     });
     const endDrag = (event) => {
-      if (!dragState || event.pointerId !== dragState.pointerId) return;
-      if (dragState.captured && svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+      if (!dragState || (event && event.pointerId !== dragState.pointerId)) return;
+      if (dragState.captured && event && svg.hasPointerCapture?.(event.pointerId)) {
+        try {
+          svg.releasePointerCapture(event.pointerId);
+        } catch {
+          // ignore
+        }
+      }
       svg.classList.remove('is-dragging');
       if (dragState.moved) {
         suppressClick = true;
@@ -1050,21 +1141,44 @@
     };
     svg.addEventListener('pointerup', endDrag);
     svg.addEventListener('pointercancel', endDrag);
+    svg.addEventListener('lostpointercapture', () => {
+      svg.classList.remove('is-dragging');
+      dragState = null;
+    });
+    svg.addEventListener('pointerleave', () => {
+      if (dragState && !dragState.captured) dragState = null;
+    });
     svg.addEventListener(
       'wheel',
       (event) => {
         if (state.mapMode !== 'svg') return;
         event.preventDefault();
+        if (dragState) {
+          svg.classList.remove('is-dragging');
+          dragState = null;
+        }
         const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
         const ratioX = clamp((event.clientX - rect.left) / rect.width, 0, 1);
         const ratioY = clamp((event.clientY - rect.top) / rect.height, 0, 1);
         zoomAt(event.deltaY > 0 ? 1.16 : 1 / 1.16, ratioX, ratioY);
       },
       { passive: false }
     );
+    svg.addEventListener('dblclick', (event) => {
+      if (state.mapMode !== 'svg') return;
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const ratioX = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+      const ratioY = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+      zoomAt(0.72, ratioX, ratioY);
+    });
     $('#twZoomIn').addEventListener('click', () => zoomAt(0.8, 0.5, 0.5));
     $('#twZoomOut').addEventListener('click', () => zoomAt(1.25, 0.5, 0.5));
     $('#twZoomReset').addEventListener('click', resetCamera);
+    $('#twZoomLocate')?.addEventListener('click', locateSelectedZone);
+    $('#twLocateBtn')?.addEventListener('click', locateSelectedZone);
   }
 
   /* ---------- 高德 3D 底图（可选） ---------- */
@@ -1223,6 +1337,7 @@
       updateKeyBtn();
       resizeAmap();
       renderAmapOverlays();
+      if (state.zoneId) focusAmapZone(findZone(state.zoneId));
       requestAnimationFrame(resizeAmap);
       toast('高德 3D 底图已加载');
     } catch (error) {
@@ -1344,7 +1459,7 @@
         cursor: 'pointer',
         bubble: true
       });
-      polygon.on('click', () => selectZone(zone.id));
+      polygon.on('click', () => selectZone(zone.id, { focusMap: false, revealMap: false }));
       polygon.on('mouseover', (event) => {
         setHovered(zone.id);
         const origin = event?.originEvent;
@@ -1377,7 +1492,7 @@
         zIndex: selected ? 46 : 42,
         bubble: true
       });
-      marker.on('click', () => selectZone(zone.id));
+      marker.on('click', () => selectZone(zone.id, { focusMap: false, revealMap: false }));
       marker.on('mouseover', (event) => {
         const origin = event?.originEvent;
         if (origin) showTip(zone, origin.clientX, origin.clientY);
@@ -2092,6 +2207,8 @@
   }
 
   /* ---------- 交互 ---------- */
+  // SVG 点击委托：点击地图楼栋只选中，不强制移动视角
+  // （其余入口走 selectZone 默认定位并放大）
 
   function stopPlay() {
     if (state.playing) {
@@ -2254,7 +2371,7 @@
       state.zoneDetail = null;
       state.showPosts = false;
       renderFocusBar();
-      selectZone(zone.id);
+      selectZone(zone.id, { focusMap: true, revealMap: true });
     } else {
       if (zoneKey) toast(`未在孪生沙盘找到对应楼栋「${zoneKey}」，已展示当前最热楼栋`);
       state.focusZoneName = findZone(state.zoneId)?.name || '';
@@ -2289,9 +2406,11 @@
     else refreshAll();
   }
 
-  function selectZone(zoneId) {
+  function selectZone(zoneId, options = {}) {
     if (!state.overview || !findZone(zoneId)) return;
+    const { focusMap = true, revealMap = false } = options;
     if (state.zoneId === zoneId && state.zoneDetail) {
+      if (focusMap) focusCameraOnZone(findZone(zoneId), { reveal: revealMap });
       renderRail();
       renderMapAll();
       renderDetail();
@@ -2304,13 +2423,11 @@
       state.projection.open = false;
       $('#twProjModal').hidden = true;
     }
+    if (focusMap) focusCameraOnZone(findZone(zoneId), { reveal: revealMap });
     renderRail();
     renderMapAll();
     renderDetail();
     loadZone(zoneId);
-    if (window.matchMedia('(max-width: 1060px)').matches) {
-      $('#twDetail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
   }
 
   function switchWindow(key) {

@@ -279,7 +279,7 @@
 .tw-svg.is-dragging { cursor: grabbing; }
 
 .tw-zone { cursor: pointer; }
-.tw-zone__shape { transition: fill-opacity 0.35s ease, stroke 0.15s ease, stroke-width 0.15s ease; }
+.tw-zone__shape { vector-effect: non-scaling-stroke; transition: fill-opacity 0.35s ease, stroke 0.15s ease, stroke-width 0.15s ease; }
 .tw-zone.is-selected .tw-zone__shape { filter: drop-shadow(0 0 2.4px rgba(3, 105, 161, 0.55)); }
 .tw-zone.is-alert .tw-zone__shape { animation: twAlertBreath 2.4s ease-in-out infinite; }
 @keyframes twAlertBreath {
