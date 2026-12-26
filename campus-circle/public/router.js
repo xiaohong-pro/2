@@ -78,6 +78,8 @@ async function activate(key, query) {
 
   if (key === 'twin') {
     view?.applyQuery?.(query);
+    // 视图从隐藏切回时高德底图尺寸会变，交由视图重新量尺寸并回到联动目标
+    view?.onShow?.();
   }
 
   if (key === 'feed') {
@@ -96,6 +98,22 @@ window.addEventListener('hashchange', () => {
   const { key, query } = parseHash();
   activate(key, query);
   window.scrollTo({ top: 0, behavior: 'auto' });
+});
+
+// 点击与当前地址完全相同的锚点不会触发 hashchange
+// （例如反复从舆情分析点同一个热点进沙盘），这里强制重新激活一次，
+// 保证每次进入都会重新定位到目标楼栋。
+document.addEventListener('click', (event) => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest('a[href]');
+  if (!link) return;
+  const href = link.getAttribute('href') || '';
+  if (!href.startsWith('#') && !href.includes('#')) return;
+  const hash = link.hash;
+  if (!hash || hash === '#' || hash !== location.hash) return;
+  event.preventDefault();
+  const { key, query } = parseHash();
+  activate(key, query);
 });
 
 async function boot() {

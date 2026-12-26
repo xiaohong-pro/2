@@ -197,6 +197,7 @@
       ready: false,
       loading: false,
       error: '',
+      observer: null,
       map: null,
       AMap: null,
       heatmap: null,
@@ -1038,14 +1039,16 @@
     };
   }
 
-  function focusAmapZone(zone) {
+  function focusAmapZone(zone, zoomLevel = 18.2) {
     const map = state.amap?.map;
     if (!state.amap?.ready || !map || !zone?.geoPolygon?.length) return false;
     const lngs = zone.geoPolygon.map((point) => point[0]);
     const lats = zone.geoPolygon.map((point) => point[1]);
     const center = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
     try {
-      map.setZoomAndCenter(18.2, center);
+      // 视图重新显示后容器尺寸会变，先让高德同步一次尺寸再定位，否则会停在旧投影上
+      map.resize?.();
+      map.setZoomAndCenter(zoomLevel, center, true);
       return true;
     } catch {
       return false;
@@ -1064,15 +1067,54 @@
 
   function focusCameraOnZone(zone, options = {}) {
     if (!zone) return false;
-    if (state.mapMode === 'svg' && state.overview) {
+    if (state.mapMode === 'svg' || !state.overview) {
       state.camera = zoneFocusCamera(zone);
       applyCamera();
-      renderLabels();
-    } else {
-      focusAmapZone(zone);
+      if (state.overview) renderLabels();
+      if (options.reveal) revealMapIfNeeded();
+      return true;
     }
+    // 高德 3D：视图刚显示 / 刚从隐藏切回时容器尺寸不稳定，分帧重试两次
+    // 同时同步离线沙盘相机，切换底图时视角保持一致
+    state.camera = zoneFocusCamera(zone);
+    resizeAmap();
+    focusAmapZone(zone);
+    requestAnimationFrame(() => {
+      if (state.mapMode !== 'amap') return;
+      resizeAmap();
+      focusAmapZone(zone);
+    });
+    clearTimeout(focusCameraOnZone.timer);
+    focusCameraOnZone.timer = setTimeout(() => {
+      if (state.mapMode !== 'amap') return;
+      resizeAmap();
+      focusAmapZone(zone);
+      if (options.reveal) revealMapIfNeeded();
+    }, 260);
     if (options.reveal) revealMapIfNeeded();
     return true;
+  }
+
+  /**
+   * 视图重新可见时调用：高德底图重新量尺寸，并按当前联动目标重新定位。
+   * 从舆情分析 / 热榜第二次、第三次进入时也能回到目标楼栋。
+   */
+  function onViewShow() {
+    if (!state.overview) return;
+    if (state.mapMode === 'amap') {
+      // 视图刚显示时容器尺寸会先变一次，这里同步量一次并在下一帧再量一次
+      resizeAmap();
+      requestAnimationFrame(resizeAmap);
+      if (!state.amap.ready && state.amap.key && !state.amap.loading) ensureAmap();
+    }
+    if (state.focusTopic || state.focusZoneName || state.pendingFocus) {
+      if (state.pendingFocus) {
+        applyPendingFocus();
+        return;
+      }
+      const zone = findZone(state.zoneId);
+      if (zone) focusCameraOnZone(zone, { reveal: true });
+    }
   }
 
   function locateSelectedZone() {
@@ -1332,6 +1374,7 @@
       amap.ready = true;
       amap.overlays = [];
       amap.polygons = new Map();
+      watchAmapResize();
       const mask = $('#twAmapMask');
       if (mask) mask.hidden = true;
       updateKeyBtn();
@@ -1357,6 +1400,26 @@
       state.amap.map?.resize?.();
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * 高德底图容器在视图隐藏时尺寸为 0，重新显示后必须 resize，
+   * 否则会出现拖不动、缩放无效、定位停在旧位置的现象。
+   */
+  function watchAmapResize() {
+    if (typeof ResizeObserver === 'undefined') return;
+    const box = $('#twAmap');
+    if (!box) return;
+    try {
+      state.amap.observer?.disconnect?.();
+      state.amap.observer = new ResizeObserver(() => {
+        if (state.mapMode !== 'amap') return;
+        resizeAmap();
+      });
+      state.amap.observer.observe(box);
+    } catch {
+      state.amap.observer = null;
     }
   }
 
@@ -2584,6 +2647,10 @@
     refresh() {
       refreshAll();
     },
+    /** 路由每次切到孪生视图都会调用：重新量尺寸并回到联动目标楼栋 */
+    onShow() {
+      onViewShow();
+    },
     applyQuery(query) {
       applyQuery(query);
     },
@@ -2591,6 +2658,9 @@
       state.pendingFocus = { zoneKey, topic };
       if (state.overview) applyPendingFocus();
       else refreshAll();
+    },
+    locate() {
+      locateSelectedZone();
     }
   };
 
