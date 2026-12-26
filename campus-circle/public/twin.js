@@ -1338,6 +1338,13 @@
       showAmapSetup('');
       return;
     }
+    // 视图隐藏（display:none）时容器尺寸为 0，此时创建实例会让高德把投影锁死在 0 尺寸上，
+    // 之后无论怎么 resize / setZoomAndCenter，底图都停在旧位置。等视图可见再建。
+    const mapBox = $('#twAmap');
+    if (mapBox && (mapBox.offsetWidth === 0 || mapBox.offsetHeight === 0)) {
+      amap.pendingCreate = true;
+      return;
+    }
     if (amap.ready) {
       resizeAmap();
       renderAmapOverlays();
@@ -1385,6 +1392,7 @@
       }
       amap.map = map;
       amap.ready = true;
+      amap.pendingCreate = false;
       amap.overlays = [];
       amap.polygons = new Map();
       watchAmapResize();
@@ -1434,6 +1442,37 @@
     } catch {
       state.amap.observer = null;
     }
+  }
+
+  /**
+   * 销毁高德实例。视图隐藏后实例仍会保留一份“冻结”的渲染状态，
+   * 再显示时底图停在旧位置、只有标注跟着换名字，因此离开视图或切回离线底图时直接销毁，
+   * 下次进入按当前可见尺寸重建，保证底图与定位一致。
+   */
+  function destroyAmap() {
+    const amap = state.amap;
+    if (!amap) return;
+    amap.observer?.disconnect?.();
+    amap.observer = null;
+    try {
+      amap.heatmap?.setMap?.(null);
+    } catch {
+      // ignore
+    }
+    try {
+      amap.map?.destroy?.();
+    } catch {
+      // ignore
+    }
+    amap.heatmap = null;
+    amap.map = null;
+    amap.ready = false;
+    amap.loading = false;
+    amap.overlays = [];
+    amap.polygons = new Map();
+    amap.pendingCreate = false;
+    const box = $('#twAmap');
+    if (box) delete box.dataset.lastFocus;
   }
 
   function geoPointOf(zone, localX, localY) {
@@ -1608,6 +1647,7 @@
     updateMapModeButtons();
     $('#twTip').hidden = true;
     if (state.mapMode === 'svg') {
+      if (state.amap.ready) destroyAmap();
       applyCamera();
       renderMapAll();
     } else if (!state.amap.key) {
@@ -2663,6 +2703,10 @@
     /** 路由每次切到孪生视图都会调用：重新量尺寸并回到联动目标楼栋 */
     onShow() {
       onViewShow();
+    },
+    /** 离开孪生视图：销毁高德实例，避免下次进入拿到冻结的旧底图 */
+    onHide() {
+      if (state.mapMode === 'amap') destroyAmap();
     },
     applyQuery(query) {
       applyQuery(query);

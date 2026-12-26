@@ -51,6 +51,11 @@ function showView(key) {
 }
 
 async function activate(key, query) {
+  const previous = window.CampusRouter.current;
+  if (previous && previous !== key) {
+    // 离开上一个视图：孪生视图借此销毁高德实例，避免下次进入拿到冻结的旧底图
+    window.CampusViews?.[previous]?.onHide?.();
+  }
   showView(key);
   window.CampusRouter.current = key;
 
