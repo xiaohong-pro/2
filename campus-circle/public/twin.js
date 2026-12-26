@@ -1049,6 +1049,19 @@
       // 视图重新显示后容器尺寸会变，先让高德同步一次尺寸再定位，否则会停在旧投影上
       map.resize?.();
       map.setZoomAndCenter(zoomLevel, center, true);
+      // 把本次定位结果镜像到 DOM，便于排查 3D 底图是否真的重新居中
+      const box = $('#twAmap');
+      if (box) {
+        const real = map.getCenter?.();
+        box.dataset.lastFocus = JSON.stringify({
+          zone: zone.id || '',
+          name: zone.name || '',
+          want: center.map((v) => Number(v.toFixed(6))),
+          real: real ? [Number(real.lng.toFixed(6)), Number(real.lat.toFixed(6))] : null,
+          zoom: map.getZoom?.() ?? zoomLevel,
+          at: Date.now()
+        });
+      }
       return true;
     } catch {
       return false;
